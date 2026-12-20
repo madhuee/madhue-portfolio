@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  type User,
+} from 'firebase/auth';
 import { initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -13,6 +18,38 @@ export const db = initializeFirestore(
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
+
+const sheetsProvider = new GoogleAuthProvider();
+for (const scope of SHEETS_SCOPES) {
+  sheetsProvider.addScope(scope);
+}
+sheetsProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strictly in-memory OAuth token cache (never stored in localStorage/sessionStorage)
+let cachedSheetsAccessToken: string | null = null;
+
+export function getSheetsAccessToken(): string | null {
+  return cachedSheetsAccessToken;
+}
+
+export function clearSheetsAccessToken(): void {
+  cachedSheetsAccessToken = null;
+}
+
+export async function signInWithGoogleSheets(): Promise<{
+  user: User;
+  accessToken: string;
+}> {
+  const result = await signInWithPopup(auth, sheetsProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Could not obtain Google Sheets access. Please try signing in again.');
+  }
+  cachedSheetsAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: credential.accessToken };
+}
 
 export const ADMIN_EMAIL = 'madhukar.buzz@gmail.com';
 

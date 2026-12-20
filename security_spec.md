@@ -22,3 +22,20 @@ All 12 payloads below MUST fail with `PERMISSION_DENIED`:
 10. Wrong field type (`introEyebrow: 12345` or `workCta: ["See All"]`).
 11. Missing required field (omitting `contactEmail` on `create`).
 12. Privilege escalation attempting to write `/admins/{request.auth.uid}` from the client SDK.
+
+## 3. Contact Messages (`/contactMessages/{messageId}`) Invariants & Adversarial Payloads
+### Invariants
+1. **Strict PII isolation**: Because contact messages contain visitor `name`, `email`, and `remarks`, `get`, `list`, `update`, and `delete` are strictly restricted to verified owner/admins (`isAdmin()`). Unauthenticated and non-admin signed-in users may NEVER read any contact message.
+2. **Public validated drop-box creation**: Anonymous visitors may `create` a message only with an exact 6-key schema (`firstName`, `lastName`, `email`, `remarks`, `status`, `createdAt`), bounded trimmed strings matching `firebase-blueprint.json`, valid email format, initial `status == 'new'`, and server timestamp `createdAt == request.time`.
+3. **Immutable message contents on update**: Only verified owner/admins may update a message, strictly limited to toggling `status` between `'new'` and `'read'`. `firstName`, `lastName`, `email`, `remarks`, and `createdAt` remain immutable.
+4. **Path ID hardening**: Every `get`, `create`, `update`, and `delete` validates `isValidId(messageId)`.
+
+### Adversarial Payloads (ALL must fail with `PERMISSION_DENIED`)
+13. Unauthenticated or non-admin `get` / `list` on `/contactMessages`.
+14. Contact message `create` with missing `email` or `remarks`.
+15. Contact message `create` with shadow field (`isAdmin: true` or `rawHtml: "<script>"`).
+16. Contact message `create` forging initial `status: "read"` instead of `"new"`.
+17. Contact message `create` with forged client `createdAt` instead of `request.time`.
+18. Contact message `create` with oversized `remarks` (> 2000 chars) or invalid email format.
+19. Contact message `update` by non-admin or modifying immutable `email` / `remarks` / `createdAt`.
+20. Contact message `delete` by unauthenticated or non-admin user.

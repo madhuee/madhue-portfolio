@@ -287,6 +287,31 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function contactMessageAllowedKeys() {
+      return [
+        'firstName',
+        'lastName',
+        'email',
+        'remarks',
+        'status',
+        'createdAt'
+      ];
+    }
+
+    function isValidContactMessage(data) {
+      return data is map
+        && data.keys().hasAll(contactMessageAllowedKeys())
+        && data.keys().hasOnly(contactMessageAllowedKeys())
+        && isValidStr(data.firstName, 1, 80)
+        && isValidStr(data.lastName, 1, 80)
+        && isValidStr(data.email, 5, 120)
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidStr(data.remarks, 1, 2000)
+        && data.status is string
+        && (data.status == 'new' || data.status == 'read')
+        && data.createdAt is timestamp;
+    }
+
     // Trusted admin allowlist — managed strictly outside client SDK
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isSignedIn() && request.auth.uid == adminId;
@@ -343,6 +368,34 @@ service cloud.firestore {
 
       allow delete: if isSignedIn()
         && isValidId(brandId)
+        && isAdmin();
+    }
+
+    // Private contact form submissions — public validated create, owner/admin-only read/update/delete
+    match /contactMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && isAdmin();
+      allow list: if isSignedIn()
+        && (resource.data.status == 'new' || resource.data.status == 'read')
+        && isAdmin();
+
+      allow create: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().firstName == existing().firstName
+        && incoming().lastName == existing().lastName
+        && incoming().email == existing().email
+        && incoming().remarks == existing().remarks
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidId(messageId)
         && isAdmin();
     }
   }

@@ -14,4 +14,12 @@ export const DIRTY_DOZEN_CASES = [
   { id: 10, name: 'Type mismatch on introEyebrow (number instead of string)', expected: 'PERMISSION_DENIED' },
   { id: 11, name: 'Missing required field contactEmail on create', expected: 'PERMISSION_DENIED' },
   { id: 12, name: 'Client self-write to /admins/{uid}', expected: 'PERMISSION_DENIED' },
+  { id: 13, name: 'Unauthenticated or non-admin get/list on /contactMessages', expected: 'PERMISSION_DENIED' },
+  { id: 14, name: 'Contact create missing required email or remarks', expected: 'PERMISSION_DENIED' },
+  { id: 15, name: 'Contact create adding shadow field isAdmin: true', expected: 'PERMISSION_DENIED' },
+  { id: 16, name: 'Contact create forging status: read instead of new', expected: 'PERMISSION_DENIED' },
+  { id: 17, name: 'Contact create with client-forged createdAt timestamp', expected: 'PERMISSION_DENIED' },
+  { id: 18, name: 'Contact create with oversized remarks (>2000) or bad email', expected: 'PERMISSION_DENIED' },
+  { id: 19, name: 'Contact update mutating immutable email/remarks/createdAt or non-admin', expected: 'PERMISSION_DENIED' },
+  { id: 20, name: 'Contact delete by unauthenticated or non-admin user', expected: 'PERMISSION_DENIED' },
 ] as const;

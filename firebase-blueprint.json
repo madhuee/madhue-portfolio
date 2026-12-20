@@ -185,6 +185,26 @@
         }
       },
       "required": ["uid"]
+    },
+    "ContactMessage": {
+      "title": "Contact Message",
+      "description": "Visitor inquiry submitted via the Contact Us form. Public create only with strict validation; private owner/admin read, status update, and delete.",
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "remarks": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "read"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["firstName", "lastName", "email", "remarks", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -199,6 +219,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "AdminRecord" },
       "description": "Trusted admin allowlist. Client writes are forbidden; users may only check their own record."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "ContactMessage" },
+      "description": "Private contact form submissions containing visitor PII (email, name, message). Public validated create only; read, list, status update, and delete strictly restricted to verified owner/admin."
     }
   }
 }

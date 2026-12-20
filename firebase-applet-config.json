@@ -3,10 +3,10 @@
   "appId": "1:246806774011:web:808321b2238b1e2ee4b05e",
   "apiKey": "AIzaSyCAHFx4_m54Y7vv35z-3Se4FVVdb9kGN1I",
   "authDomain": "theta-summer-pvg3r.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-madhukarkharepor-297598bf-9455-41c9-9aa0-83066c6e1264",
   "storageBucket": "theta-summer-pvg3r.firebasestorage.app",
   "messagingSenderId": "246806774011",
   "measurementId": "",
   "oAuthClientId": "246806774011-5a2moirp179ud05ahdre2tpcen1lccda.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-madhukarkharepor-297598bf-9455-41c9-9aa0-83066c6e1264"
 }

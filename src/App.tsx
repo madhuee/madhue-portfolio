@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth, clearSheetsAccessToken, googleProvider } from './firebase';
 import {
   BRANDS,
   DEFAULT_ORBIT_FRAMES,
@@ -12,6 +12,7 @@ import { WorkExplorer } from './components/WorkExplorer';
 import { CaseStudyPage } from './components/CaseStudyPage';
 import { AboutHueManPage } from './components/AboutHueManPage';
 import { ContactUsPage } from './components/ContactUsPage';
+import { AmbientHoneybee } from './components/AmbientHoneybee';
 import { ActivePageView, TopRightNav } from './components/TopRightNav';
 import { ScrollReminderPopup } from './components/ScrollReminderPopup';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -105,6 +106,7 @@ export default function App() {
       if (!active) return;
       setAuthUser(nextUser);
       if (!nextUser) {
+        clearSheetsAccessToken();
         setIsHomepageAdmin(false);
         setAdminChecking(false);
         return;
@@ -140,6 +142,7 @@ export default function App() {
   }, []);
 
   const handleSignOutGoogle = useCallback(async () => {
+    clearSheetsAccessToken();
     await signOut(auth);
   }, []);
 
@@ -528,8 +531,18 @@ export default function App() {
 
       {/* Interactive Contact Us Page */}
       {activeView === 'contact' && (
-        <ContactUsPage onBackHome={goHome} />
+        <ContactUsPage
+          onBackHome={goHome}
+          authUser={authUser}
+          isAdmin={isHomepageAdmin}
+          adminChecking={adminChecking}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
+        />
       )}
+
+      {/* Subtle slow-flying ambient honeybee across every view */}
+      <AmbientHoneybee />
 
       {/* Friendly Dismissible Idle Scroll Reminder (only when showcase hasn't been scrolled to yet) */}
       {!homepageEditMode && (
