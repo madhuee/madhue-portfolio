@@ -1,0 +1,400 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BRANDS,
+  DEFAULT_ORBIT_FRAMES,
+  PORTFOLIO_PROJECTS,
+} from './data/portfolioData';
+import { MediaSlide } from './types/portfolio';
+import { OrbitStage } from './components/OrbitStage';
+import { WorkExplorer } from './components/WorkExplorer';
+import { CaseStudyPage } from './components/CaseStudyPage';
+import { AboutHueManPage } from './components/AboutHueManPage';
+import { ContactUsPage } from './components/ContactUsPage';
+import { ActivePageView, TopRightNav } from './components/TopRightNav';
+import { ScrollReminderPopup } from './components/ScrollReminderPopup';
+import { createDiscreteWheelController, normalizeWheelDelta } from './utils/discreteWheel';
+import {
+  applyEditsToBrands,
+  applyEditsToProjects,
+  BrandTextEdits,
+  hydrateSavedMediaBlobs,
+  loadPortfolioEdits,
+  PortfolioMediaEdits,
+  ProjectTextEdits,
+  savePortfolioEdits,
+} from './utils/portfolioEdits';
+
+export default function App() {
+  // frameIndex steps in 45° increments across all 8 separate portrait images
+  // Scroll stops live at even frame indices: 0 (Intro), 2 (Work), 4 (Brief), 6 (Contact)
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [activeView, setActiveView] = useState<ActivePageView>('stage');
+  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null);
+  const [hasScrolledShowcase, setHasScrolledShowcase] = useState(false);
+
+  const [edits, setEdits] = useState<PortfolioMediaEdits>(() => loadPortfolioEdits());
+  const [blobTick, setBlobTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    hydrateSavedMediaBlobs().then(() => {
+      if (active) setBlobTick((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Ensure touching, pressing, or clicking any button visibly triggers the multipolar gradient
+  useEffect(() => {
+    const timers = new WeakMap<HTMLElement, number>();
+    const pulseHue = (el: HTMLElement | null) => {
+      if (!el || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return;
+      el.setAttribute('data-hue-active', 'true');
+      const prev = timers.get(el);
+      if (prev) window.clearTimeout(prev);
+      const tid = window.setTimeout(() => {
+        el.removeAttribute('data-hue-active');
+        timers.delete(el);
+      }, 560);
+      timers.set(el, tid);
+    };
+
+    const selector = 'button:not([data-no-hue-hover]), a.btn-hue-dark, a.btn-hue-outline, a.btn-hue-soft';
+    const onPointerDown = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest(selector) as HTMLElement | null;
+      pulseHue(target);
+    };
+    const onClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest(selector) as HTMLElement | null;
+      pulseHue(target);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, { passive: true, capture: true });
+    document.addEventListener('click', onClick, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      document.removeEventListener('click', onClick, { capture: true });
+    };
+  }, []);
+
+  const scrollLockedRef = useRef(false);
+  const orbitWheelCtrlRef = useRef(
+    createDiscreteWheelController({ threshold: 22, cooldownMs: 420, streamPauseMs: 145 })
+  );
+  const touchStartRef = useRef({ x: 0, y: 0 });
+
+  const activeFrame = ((frameIndex % 8) + 8) % 8;
+  const activeStop = activeFrame % 2 === 0 ? activeFrame / 2 : -1;
+  const anyOverlayOpen = activeView !== 'stage';
+
+  useEffect(() => {
+    setHasScrolledShowcase(false);
+    orbitWheelCtrlRef.current.reset();
+  }, [activeView, selectedBrandId]);
+
+  const projects = useMemo(
+    () => applyEditsToProjects(PORTFOLIO_PROJECTS, edits),
+    [edits, blobTick]
+  );
+  const brands = useMemo(
+    () => applyEditsToBrands(BRANDS, edits),
+    [edits, blobTick]
+  );
+  const orbitFrames = useMemo(() => DEFAULT_ORBIT_FRAMES, []);
+
+  const updateProjectMedia = useCallback((projectId: string, nextMedia: MediaSlide[]) => {
+    setEdits((prev) => {
+      const next: PortfolioMediaEdits = {
+        ...prev,
+        projectMedia: {
+          ...prev.projectMedia,
+          [projectId]: nextMedia,
+        },
+      };
+      savePortfolioEdits(next);
+      return next;
+    });
+  }, []);
+
+  const updateBrandHeader = useCallback((brandId: string, headerImage: string) => {
+    setEdits((prev) => {
+      const next: PortfolioMediaEdits = {
+        ...prev,
+        brandHeaders: {
+          ...prev.brandHeaders,
+          [brandId]: headerImage,
+        },
+      };
+      savePortfolioEdits(next);
+      return next;
+    });
+  }, []);
+
+  const updateBrandText = useCallback((brandId: string, patch: Partial<BrandTextEdits>) => {
+    setEdits((prev) => {
+      const next: PortfolioMediaEdits = {
+        ...prev,
+        brandTexts: {
+          ...prev.brandTexts,
+          [brandId]: {
+            ...(prev.brandTexts?.[brandId] || {}),
+            ...patch,
+          },
+        },
+      };
+      savePortfolioEdits(next);
+      return next;
+    });
+  }, []);
+
+  const updateProjectText = useCallback((projectId: string, patch: Partial<ProjectTextEdits>) => {
+    setEdits((prev) => {
+      const next: PortfolioMediaEdits = {
+        ...prev,
+        projectTexts: {
+          ...prev.projectTexts,
+          [projectId]: {
+            ...(prev.projectTexts?.[projectId] || {}),
+            ...patch,
+          },
+        },
+      };
+      savePortfolioEdits(next);
+      return next;
+    });
+  }, []);
+
+  const resetBrandEdits = useCallback((brandId: string) => {
+    setEdits((prev) => {
+      const nextProjectMedia = { ...prev.projectMedia };
+      const nextProjectTexts = { ...(prev.projectTexts || {}) };
+      PORTFOLIO_PROJECTS.forEach((p) => {
+        if (p.brandId === brandId) {
+          delete nextProjectMedia[p.id];
+          delete nextProjectTexts[p.id];
+        }
+      });
+      const nextHeaders = { ...prev.brandHeaders };
+      delete nextHeaders[brandId];
+      const nextBrandTexts = { ...(prev.brandTexts || {}) };
+      delete nextBrandTexts[brandId];
+      const next: PortfolioMediaEdits = {
+        projectMedia: nextProjectMedia,
+        brandHeaders: nextHeaders,
+        brandTexts: nextBrandTexts,
+        projectTexts: nextProjectTexts,
+      };
+      savePortfolioEdits(next);
+      return next;
+    });
+  }, []);
+
+  // Step by 1 separate portrait image (45°)
+  const stepToImage = useCallback(
+    (dir: number) => {
+      if (anyOverlayOpen) return;
+      setFrameIndex((prev) => prev + dir);
+    },
+    [anyOverlayOpen]
+  );
+
+  // Step to next/previous scroll section (90° editorial stops: 0, 2, 4, 6)
+  const triggerScrollStep = useCallback(
+    (dir: number) => {
+      if (scrollLockedRef.current || anyOverlayOpen) return;
+      scrollLockedRef.current = true;
+      setFrameIndex((prev) => {
+        const isEven = Math.abs(prev % 2) === 0;
+        if (dir > 0) return isEven ? prev + 2 : prev + 1;
+        return isEven ? prev - 2 : prev - 1;
+      });
+      window.setTimeout(() => {
+        scrollLockedRef.current = false;
+      }, 440);
+    },
+    [anyOverlayOpen]
+  );
+
+  const jumpToStop = useCallback((stopIdx: number) => {
+    const targetMod = stopIdx * 2;
+    setFrameIndex((prev) => {
+      const currentMod = ((prev % 8) + 8) % 8;
+      let diff = targetMod - currentMod;
+      if (currentMod === 6 && targetMod === 0) diff = 2;
+      else if (diff > 4) diff -= 8;
+      else if (diff < -4) diff += 8;
+      return prev + diff;
+    });
+  }, []);
+
+  // Wheel, keyboard, and touch swipe controls for the 3D orbit stage
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (anyOverlayOpen) return;
+      e.preventDefault();
+
+      const delta = normalizeWheelDelta(e);
+      const step = orbitWheelCtrlRef.current.consume(delta);
+      if (step !== 0 && !scrollLockedRef.current) {
+        triggerScrollStep(step);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (anyOverlayOpen) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepToImage(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepToImage(-1);
+      } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+        e.preventDefault();
+        triggerScrollStep(1);
+      } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+        e.preventDefault();
+        triggerScrollStep(-1);
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (anyOverlayOpen || e.changedTouches.length !== 1) return;
+      const dy = touchStartRef.current.y - e.changedTouches[0].clientY;
+      const dx = touchStartRef.current.x - e.changedTouches[0].clientX;
+      if (Math.abs(dy) > 42 && Math.abs(dy) > Math.abs(dx)) {
+        triggerScrollStep(dy > 0 ? 1 : -1);
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [anyOverlayOpen, stepToImage, triggerScrollStep]);
+
+  const goHome = useCallback(() => {
+    setActiveView('stage');
+    setSelectedBrandId(null);
+    setFrameIndex(0);
+  }, []);
+
+  const openAllWork = useCallback(() => {
+    setActiveView('work');
+  }, []);
+
+  const openCaseStudy = useCallback((brandId: string) => {
+    setSelectedBrandId(brandId);
+    setActiveView('case-study');
+  }, []);
+
+  const openAboutPage = useCallback(() => {
+    setActiveView('about');
+  }, []);
+
+  const openContactPage = useCallback(() => {
+    setActiveView('contact');
+  }, []);
+
+  return (
+    <div className="relative w-full h-full bg-white text-[#111111]">
+      {/* Fixed Top-Right 3-Button Navigation Bar (Work, HUE-man, Contact Us) */}
+      {activeView !== 'case-study' && (
+        <TopRightNav
+          activeView={activeView}
+          activeStop={activeStop}
+          onGoHome={goHome}
+          onOpenWork={openAllWork}
+          onOpenAbout={openAboutPage}
+          onOpenContact={openContactPage}
+        />
+      )}
+
+      {/* 3D Interactive Orbit Portfolio Stage */}
+      <OrbitStage
+        activeStop={activeStop}
+        activeFrame={activeFrame}
+        frameIndex={frameIndex}
+        orbitFrames={orbitFrames}
+        projects={projects}
+        isModalOpen={anyOverlayOpen}
+        onJumpToStop={jumpToStop}
+        onStepToImage={stepToImage}
+        onOpenAllWork={openAllWork}
+        onOpenCaseStudy={openCaseStudy}
+        onOpenAbout={openAboutPage}
+        onOpenContact={openContactPage}
+      />
+
+      {/* Interactive Parallax Case Studies Tile Index (No Work Categories) */}
+      <WorkExplorer
+        open={activeView === 'work'}
+        brands={brands}
+        projects={projects}
+        avatarSrc={orbitFrames[0]}
+        onOpenCaseStudy={openCaseStudy}
+        onShowcaseScrolled={() => setHasScrolledShowcase(true)}
+        onClose={goHome}
+      />
+
+      {/* Responsive Client Case Study Template Page */}
+      {activeView === 'case-study' && selectedBrandId && (
+        <CaseStudyPage
+          brandId={selectedBrandId}
+          brands={brands}
+          projects={projects}
+          rawProjectMedia={edits.projectMedia}
+          onBackToWork={() => setActiveView('work')}
+          onGoHome={goHome}
+          onOpenAbout={openAboutPage}
+          onOpenContact={openContactPage}
+          onSelectBrand={(brandId) => setSelectedBrandId(brandId)}
+          onShowcaseScrolled={() => setHasScrolledShowcase(true)}
+          onUpdateProjectMedia={updateProjectMedia}
+          onUpdateBrandHeader={updateBrandHeader}
+          onUpdateBrandText={updateBrandText}
+          onUpdateProjectText={updateProjectText}
+          onResetBrandEdits={resetBrandEdits}
+        />
+      )}
+
+      {/* HUE-man (About Me) Page */}
+      {activeView === 'about' && (
+        <AboutHueManPage
+          onBackHome={goHome}
+          onOpenWork={openAllWork}
+        />
+      )}
+
+      {/* Interactive Contact Us Page */}
+      {activeView === 'contact' && (
+        <ContactUsPage onBackHome={goHome} />
+      )}
+
+      {/* Friendly Dismissible Idle Scroll Reminder (only when showcase hasn't been scrolled to yet) */}
+      <ScrollReminderPopup
+        activeView={activeView}
+        hasScrolledShowcase={hasScrolledShowcase}
+        onTriggerScroll={() => {
+          if (activeView === 'stage') {
+            triggerScrollStep(1);
+          } else {
+            window.dispatchEvent(new CustomEvent('hue:nudge-scroll'));
+          }
+        }}
+      />
+    </div>
+  );
+}
