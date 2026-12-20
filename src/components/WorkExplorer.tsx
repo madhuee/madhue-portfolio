@@ -621,7 +621,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
           el.style.visibility = 'hidden';
           el.style.transform = desktopMode
             ? 'translate3d(0, 90px, -80px) rotateY(80deg) scale(0.92)'
-            : 'translate3d(0, 48px, -60px) rotateX(80deg) scale(0.94)';
+            : 'perspective(1100px) translate3d(0, 42px, 0) rotateX(56deg) scale(0.94)';
           continue;
         }
 
@@ -652,34 +652,34 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
             2
           )}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
         } else {
-          // Phone (<900px): vertical stack of horizontal slices rotating sideways around X, unfolding into a vertical list!
-          let rotX = reducedMotion ? 0 : (1 - unfoldLocal) * 76;
-          const shiftY = reducedMotion ? 0 : (1 - enterLocal) * 42;
-          const shiftZ = reducedMotion ? 0 : (1 - enterLocal) * -45;
+          // Phone (<900px): vertical deck of sideways-tilted 3D cards using self-contained perspective()
+          // so mobile Safari/Chrome never clip or blank nested preserve-3d + overflow-hidden layers.
+          let rotX = reducedMotion ? 0 : (1 - unfoldLocal) * 48;
+          const shiftY = reducedMotion ? 0 : (1 - enterLocal) * 34;
           const scale = reducedMotion ? 1 : 0.94 + enterLocal * 0.06;
 
           if (!reducedMotion && sidewaysInfluence > 0.01) {
             const cardCenterNorm = (i + 0.5) / count;
             const absDist = Math.abs(cardCenterNorm - p.smoothMouseY);
-            const prox = Math.exp(-(absDist * absDist) / (2 * 0.11 * 0.11)) * p.mouseActive;
-            const wave = Math.sin(nowMs * 0.002 + i * 0.55) * 1.3 * sidewaysInfluence;
-            const peekOpen = -prox * 40 * sidewaysInfluence;
-            const wiggleX = prox * p.smoothMouseVelY * 18 * sidewaysInfluence;
+            const prox = Math.exp(-(absDist * absDist) / (2 * 0.12 * 0.12)) * p.mouseActive;
+            const wave = Math.sin(nowMs * 0.002 + i * 0.55) * 1.4 * sidewaysInfluence;
+            const peekOpen = -prox * 34 * sidewaysInfluence;
+            const wiggleX = prox * p.smoothMouseVelY * 14 * sidewaysInfluence;
 
             rotX = Math.max(
-              -12,
-              Math.min(82, rotX + peekOpen + wiggleX + wave + idleBreath * sidewaysInfluence)
+              -10,
+              Math.min(62, rotX + peekOpen + wiggleX + wave + idleBreath * sidewaysInfluence)
             );
           }
 
           el.style.visibility = 'visible';
-          el.style.opacity = p.targetStage === 2 ? '1' : Math.min(1, enterLocal * 1.35).toFixed(4);
+          el.style.opacity = p.targetStage === 2 ? '1' : Math.min(1, enterLocal * 1.45).toFixed(4);
           el.style.transform =
             p.targetStage === 2 && Math.abs(unfoldLocal - 1) < 0.01
               ? 'none'
-              : `translate3d(0, ${shiftY.toFixed(2)}px, ${shiftZ.toFixed(
+              : `perspective(1100px) translate3d(0, ${shiftY.toFixed(2)}px, 0) rotateX(${rotX.toFixed(
                   2
-                )}px) rotateX(${rotX.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+                )}deg) scale(${scale.toFixed(4)})`;
         }
       }
     };
@@ -1133,29 +1133,33 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
         {/* FULL-WIDTH EDGE-TO-EDGE 3D BLADE ROW (Desktop Horizontal <-> Phone Vertical) */}
         <div
           ref={mobileScrollRef}
-          style={{
-            perspective: '1500px',
-            perspectiveOrigin: '50% 50%',
-          }}
+          style={
+            isDesktop
+              ? {
+                  perspective: '1500px',
+                  perspectiveOrigin: '50% 50%',
+                }
+              : undefined
+          }
           className={`relative z-20 w-full h-full flex px-3.5 sm:px-5 lg:px-6 ${
             stage === 0 ? 'pointer-events-none' : 'pointer-events-auto'
           } ${
             !isDesktop
               ? isStage2
                 ? 'items-start justify-start overflow-y-auto overflow-x-hidden py-3 snap-y snap-mandatory no-scrollbar'
-                : 'items-center justify-center overflow-visible py-4'
+                : 'items-center justify-center overflow-visible py-3'
               : 'items-center justify-center overflow-visible py-4 sm:py-6'
           }`}
         >
           <div
             ref={bladeRowRef}
-            style={{ transformStyle: 'preserve-3d' }}
+            style={isDesktop ? { transformStyle: 'preserve-3d' } : undefined}
             className={
               isDesktop
                 ? 'flex flex-row items-stretch h-[58vh] sm:h-[63vh] lg:h-[67vh] max-h-[630px] w-full gap-1.5 sm:gap-2 lg:gap-2.5'
                 : isStage2
                 ? 'flex flex-col items-stretch w-full h-auto gap-3.5 pb-12'
-                : 'flex flex-col items-stretch w-full h-[64dvh] max-h-[580px] gap-1.5'
+                : 'flex flex-col items-stretch w-full h-[72dvh] max-h-[640px] gap-2'
             }
           >
             {items.map((item) => {
@@ -1181,17 +1185,22 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
                     flexGrow: 1,
                     flexShrink: 1,
                     flexBasis: '0%',
+                    minHeight: '24px',
                   };
 
               return (
                 <div
                   key={item.brand.id}
-                  style={{
-                    ...itemFlexStyle,
-                    transformStyle: 'preserve-3d',
-                  }}
+                  style={
+                    isDesktop
+                      ? {
+                          ...itemFlexStyle,
+                          transformStyle: 'preserve-3d',
+                        }
+                      : itemFlexStyle
+                  }
                   className={`relative min-w-0 ${
-                    isDesktop || !isStage2 ? 'min-h-0 h-full' : 'snap-start'
+                    isDesktop ? 'min-h-0 h-full' : !isStage2 ? 'w-full min-h-0' : 'snap-start'
                   }`}
                 >
                   {/* 3D Animated Blade / Unfolded Tile Container */}
@@ -1203,7 +1212,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
                       opacity: 0,
                       visibility: 'hidden',
                       transformOrigin: 'center center',
-                      transformStyle: 'preserve-3d',
+                      ...(isDesktop ? { transformStyle: 'preserve-3d' as const } : {}),
                     }}
                     className="w-full h-full will-change-transform"
                   >
@@ -1305,6 +1314,18 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
                           isStage2 ? 'opacity-100' : 'opacity-45'
                         }`}
                       />
+
+                      {/* Phone Stage 1: Crisp Sideways Brand Strip Label so tilted cards read immediately */}
+                      {!isDesktop && stage === 1 && (
+                        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-between px-3.5 bg-gradient-to-r from-black/55 via-black/22 to-black/35">
+                          <span className="text-[12.5px] font-bold tracking-[-0.015em] text-white truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+                            {item.brand.name}
+                          </span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-white/75 shrink-0 ml-2">
+                            {String(item.index + 1).padStart(2, '0')}
+                          </span>
+                        </div>
+                      )}
 
                       {/* UNHOVERED STAGE 2: Crisp Vertical Brand Wordmark / Logo on the Strip (Desktop) */}
                       {isDesktop && (

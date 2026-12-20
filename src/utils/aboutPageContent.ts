@@ -1,3 +1,12 @@
+import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  db,
+  fetchFirestoreDocRest,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from '../firebase';
+
 export interface AboutCarouselCard {
   id: string;
   variant: 'dark' | 'light' | 'cream';
@@ -482,4 +491,165 @@ export function resetAboutPageContent(): AboutPageContent {
     // Ignore
   }
   return cloneDefaultAboutContent();
+}
+
+const ABOUT_DOC_PATH = 'siteContent/about';
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const ABOUT_STRING_MAX: Partial<Record<keyof AboutPageContent, number>> = {
+  curvedHeading: 120,
+  heroWarning: 240,
+  heroBio: 2000,
+  heroSayHelloLabel: 80,
+  heroSeeWorkLabel: 80,
+  scrollCueLabel: 80,
+  marqueeText: 240,
+  pgHudBadge: 60,
+  pgHudTitle: 80,
+  pgHudSubtitle: 120,
+  pgBottomHint: 60,
+  pgImpactTabLabel: 60,
+  pgSkillsTabLabel: 60,
+  pgCurrentBadgeLabel: 60,
+  toolkitDesignTitle: 80,
+  toolkitStrategyTitle: 80,
+  toolkitOriginTitle: 80,
+  toolkitOriginDegree: 120,
+  toolkitOriginYears: 80,
+  toolkitOriginUniversity: 160,
+  toolkitOriginLanguages: 120,
+  originEyebrow: 80,
+  originHeading: 140,
+  originPara1: 1200,
+  originPara2: 1600,
+  originArtCaption: 80,
+  eggsEyebrow: 80,
+  eggsHeadingLead: 100,
+  eggsHeadingAccent: 100,
+  capEyebrow: 60,
+  capHeading: 100,
+  capSub: 300,
+  footerEyebrow: 80,
+  footerHeading: 240,
+  footerBody: 1200,
+  footerEmailCta: 80,
+  footerLinkedinCta: 80,
+  footerWorkCta: 80,
+  footerMeta1: 120,
+  footerMeta2: 120,
+  footerMeta3: 120,
+  modalTitle: 80,
+  modalSubtitle: 320,
+  contactEmail: 120,
+  contactPhone: 40,
+  linkedinLabel: 120,
+  linkedinUrl: 300,
+  portfolioLabel: 120,
+};
+
+function mergeAboutContent(raw: Partial<AboutPageContent> | null | undefined): AboutPageContent {
+  const base = cloneDefaultAboutContent();
+  if (!raw || typeof raw !== 'object') return base;
+  const merged: AboutPageContent = { ...base };
+  for (const [k, maxLen] of Object.entries(ABOUT_STRING_MAX)) {
+    const key = k as keyof AboutPageContent;
+    const val = raw[key];
+    if (typeof val === 'string' && typeof maxLen === 'number') {
+      (merged as unknown as Record<string, unknown>)[key] = val.slice(0, maxLen);
+    }
+  }
+  if (Array.isArray(raw.carouselCards) && raw.carouselCards.length > 0) {
+    merged.carouselCards = raw.carouselCards.slice(0, 24);
+  }
+  if (Array.isArray(raw.cubeFaces) && raw.cubeFaces.length === 4) {
+    merged.cubeFaces = raw.cubeFaces.slice(0, 4);
+  }
+  if (Array.isArray(raw.journeyStops) && raw.journeyStops.length > 0) {
+    merged.journeyStops = raw.journeyStops.slice(0, 16);
+  }
+  if (Array.isArray(raw.toolkitDesignTags) && raw.toolkitDesignTags.length > 0) {
+    merged.toolkitDesignTags = raw.toolkitDesignTags.slice(0, 24);
+  }
+  if (Array.isArray(raw.toolkitStrategyTags) && raw.toolkitStrategyTags.length > 0) {
+    merged.toolkitStrategyTags = raw.toolkitStrategyTags.slice(0, 24);
+  }
+  if (Array.isArray(raw.eggCards) && raw.eggCards.length > 0) {
+    merged.eggCards = raw.eggCards.slice(0, 10);
+  }
+  if (Array.isArray(raw.capabilities) && raw.capabilities.length > 0) {
+    merged.capabilities = raw.capabilities.slice(0, 16);
+  }
+  return merged;
+}
+
+export function sanitizeAboutContent(content: AboutPageContent): {
+  sanitized: AboutPageContent;
+  error: string | null;
+} {
+  const sanitized = mergeAboutContent(content);
+  const email = sanitized.contactEmail.trim();
+  if (email.length < 5 || email.length > 120 || !EMAIL_PATTERN.test(email)) {
+    return { sanitized, error: 'Please enter a valid contact email address.' };
+  }
+  sanitized.contactEmail = email;
+  return { sanitized, error: null };
+}
+
+export async function fetchAboutPageContent(): Promise<AboutPageContent> {
+  try {
+    const restData = await fetchFirestoreDocRest(ABOUT_DOC_PATH);
+    if (!restData) {
+      return cloneDefaultAboutContent();
+    }
+    const merged = mergeAboutContent(restData as Partial<AboutPageContent>);
+    saveAboutPageContent(merged);
+    return merged;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return loadAboutPageContent();
+    }
+    handleFirestoreError(error, OperationType.GET, ABOUT_DOC_PATH);
+  }
+}
+
+export async function saveAboutPageContentToFirestore(
+  content: AboutPageContent,
+  userId: string
+): Promise<AboutPageContent> {
+  const { sanitized, error } = sanitizeAboutContent(content);
+  if (error) throw new Error(error);
+
+  const payload: Record<string, unknown> = {
+    updatedBy: userId,
+    updatedAt: serverTimestamp(),
+  };
+  for (const key of Object.keys(ABOUT_STRING_MAX) as Array<keyof AboutPageContent>) {
+    payload[key] = sanitized[key];
+  }
+  payload.carouselCards = sanitized.carouselCards.slice(0, 24);
+  payload.cubeFaces = sanitized.cubeFaces.slice(0, 4);
+  payload.journeyStops = sanitized.journeyStops.slice(0, 16);
+  payload.toolkitDesignTags = sanitized.toolkitDesignTags.slice(0, 24);
+  payload.toolkitStrategyTags = sanitized.toolkitStrategyTags.slice(0, 24);
+  payload.eggCards = sanitized.eggCards.slice(0, 10);
+  payload.capabilities = sanitized.capabilities.slice(0, 16);
+
+  const ref = doc(db, 'siteContent', 'about');
+  try {
+    await setDoc(ref, payload);
+    saveAboutPageContent(sanitized);
+    return sanitized;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, ABOUT_DOC_PATH);
+  }
+}
+
+export async function resetAboutPageContentInFirestore(): Promise<AboutPageContent> {
+  const ref = doc(db, 'siteContent', 'about');
+  try {
+    await deleteDoc(ref);
+    return resetAboutPageContent();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, ABOUT_DOC_PATH);
+  }
 }

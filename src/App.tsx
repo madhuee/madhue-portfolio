@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from './firebase';
 import {
   BRANDS,
   DEFAULT_ORBIT_FRAMES,
@@ -12,15 +14,28 @@ import { AboutHueManPage } from './components/AboutHueManPage';
 import { ContactUsPage } from './components/ContactUsPage';
 import { ActivePageView, TopRightNav } from './components/TopRightNav';
 import { ScrollReminderPopup } from './components/ScrollReminderPopup';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { createDiscreteWheelController, normalizeWheelDelta } from './utils/discreteWheel';
+import {
+  checkIsHomepageAdmin,
+  fetchHomepageContent,
+  HomepageContent,
+  loadCachedHomepageContent,
+  resetHomepageContentInFirestore,
+  saveHomepageContent,
+} from './utils/homepageContent';
 import {
   applyEditsToBrands,
   applyEditsToProjects,
   BrandTextEdits,
+  fetchAllPortfolioEditsFromFirestore,
   hydrateSavedMediaBlobs,
   loadPortfolioEdits,
+  mergePortfolioEdits,
   PortfolioMediaEdits,
   ProjectTextEdits,
+  resetBrandEditsInFirestore,
+  saveBrandEditsToFirestore,
   savePortfolioEdits,
 } from './utils/portfolioEdits';
 
@@ -33,7 +48,20 @@ export default function App() {
   const [hasScrolledShowcase, setHasScrolledShowcase] = useState(false);
 
   const [edits, setEdits] = useState<PortfolioMediaEdits>(() => loadPortfolioEdits());
+  const editsRef = useRef<PortfolioMediaEdits>(edits);
+  useEffect(() => {
+    editsRef.current = edits;
+  }, [edits]);
   const [blobTick, setBlobTick] = useState(0);
+
+  // Firebase-backed permanent homepage copy & verified owner auth state
+  const [homepageContent, setHomepageContent] = useState<HomepageContent>(() =>
+    loadCachedHomepageContent()
+  );
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isHomepageAdmin, setIsHomepageAdmin] = useState(false);
+  const [adminChecking, setAdminChecking] = useState(false);
+  const [homepageEditMode, setHomepageEditMode] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -43,6 +71,76 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchHomepageContent()
+      .then((content) => {
+        if (active) setHomepageContent(content);
+      })
+      .catch((err) => {
+        console.error('Failed to fetch homepage content:', err);
+      });
+    fetchAllPortfolioEditsFromFirestore()
+      .then((remote) => {
+        if (!active) return;
+        setEdits((prev) => {
+          const merged = mergePortfolioEdits(prev, remote);
+          savePortfolioEdits(merged);
+          return merged;
+        });
+      })
+      .catch((err) => {
+        console.error('Failed to fetch case study edits:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (!active) return;
+      setAuthUser(nextUser);
+      if (!nextUser) {
+        setIsHomepageAdmin(false);
+        setAdminChecking(false);
+        return;
+      }
+      setAdminChecking(true);
+      const allowed = await checkIsHomepageAdmin(nextUser);
+      if (!active) return;
+      setIsHomepageAdmin(allowed);
+      setAdminChecking(false);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const handleSaveHomepageContent = useCallback(
+    async (next: HomepageContent) => {
+      if (!authUser) throw new Error('Please sign in first.');
+      const saved = await saveHomepageContent(next, authUser.uid);
+      setHomepageContent(saved);
+    },
+    [authUser]
+  );
+
+  const handleResetHomepageContent = useCallback(async () => {
+    const reset = await resetHomepageContentInFirestore();
+    setHomepageContent(reset);
+  }, []);
+
+  const handleSignInGoogle = useCallback(async () => {
+    await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    await signOut(auth);
   }, []);
 
   // Ensure touching, pressing, or clicking any button visibly triggers the multipolar gradient
@@ -165,30 +263,44 @@ export default function App() {
     });
   }, []);
 
-  const resetBrandEdits = useCallback((brandId: string) => {
-    setEdits((prev) => {
-      const nextProjectMedia = { ...prev.projectMedia };
-      const nextProjectTexts = { ...(prev.projectTexts || {}) };
-      PORTFOLIO_PROJECTS.forEach((p) => {
-        if (p.brandId === brandId) {
-          delete nextProjectMedia[p.id];
-          delete nextProjectTexts[p.id];
-        }
+  const handleSaveBrandEditsLive = useCallback(
+    async (brandId: string, projectIds: string[]) => {
+      if (!authUser) throw new Error('Please sign in first.');
+      return saveBrandEditsToFirestore(brandId, projectIds, editsRef.current, authUser.uid);
+    },
+    [authUser]
+  );
+
+  const resetBrandEdits = useCallback(
+    async (brandId: string) => {
+      if (authUser && isHomepageAdmin) {
+        await resetBrandEditsInFirestore(brandId);
+      }
+      setEdits((prev) => {
+        const nextProjectMedia = { ...prev.projectMedia };
+        const nextProjectTexts = { ...(prev.projectTexts || {}) };
+        PORTFOLIO_PROJECTS.forEach((p) => {
+          if (p.brandId === brandId) {
+            delete nextProjectMedia[p.id];
+            delete nextProjectTexts[p.id];
+          }
+        });
+        const nextHeaders = { ...prev.brandHeaders };
+        delete nextHeaders[brandId];
+        const nextBrandTexts = { ...(prev.brandTexts || {}) };
+        delete nextBrandTexts[brandId];
+        const next: PortfolioMediaEdits = {
+          projectMedia: nextProjectMedia,
+          brandHeaders: nextHeaders,
+          brandTexts: nextBrandTexts,
+          projectTexts: nextProjectTexts,
+        };
+        savePortfolioEdits(next);
+        return next;
       });
-      const nextHeaders = { ...prev.brandHeaders };
-      delete nextHeaders[brandId];
-      const nextBrandTexts = { ...(prev.brandTexts || {}) };
-      delete nextBrandTexts[brandId];
-      const next: PortfolioMediaEdits = {
-        projectMedia: nextProjectMedia,
-        brandHeaders: nextHeaders,
-        brandTexts: nextBrandTexts,
-        projectTexts: nextProjectTexts,
-      };
-      savePortfolioEdits(next);
-      return next;
-    });
-  }, []);
+    },
+    [authUser, isHomepageAdmin]
+  );
 
   // Step by 1 separate portrait image (45°)
   const stepToImage = useCallback(
@@ -232,6 +344,8 @@ export default function App() {
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
       if (anyOverlayOpen) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('[data-edit-toolbar="true"]')) return;
       e.preventDefault();
 
       const delta = normalizeWheelDelta(e);
@@ -243,6 +357,15 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (anyOverlayOpen) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.isContentEditable)
+      ) {
+        return;
+      }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         stepToImage(1);
@@ -260,11 +383,15 @@ export default function App() {
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('[data-edit-toolbar="true"]')) return;
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     };
 
     const onTouchEnd = (e: TouchEvent) => {
       if (anyOverlayOpen || e.changedTouches.length !== 1) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('[data-edit-toolbar="true"]') || homepageEditMode) return;
       const dy = touchStartRef.current.y - e.changedTouches[0].clientY;
       const dx = touchStartRef.current.x - e.changedTouches[0].clientX;
       if (Math.abs(dy) > 42 && Math.abs(dy) > Math.abs(dx)) {
@@ -283,7 +410,7 @@ export default function App() {
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchend', onTouchEnd);
     };
-  }, [anyOverlayOpen, stepToImage, triggerScrollStep]);
+  }, [anyOverlayOpen, homepageEditMode, stepToImage, triggerScrollStep]);
 
   const goHome = useCallback(() => {
     setActiveView('stage');
@@ -309,6 +436,7 @@ export default function App() {
   }, []);
 
   return (
+    <ErrorBoundary>
     <div className="relative w-full h-full bg-white text-[#111111]">
       {/* Fixed Top-Right 3-Button Navigation Bar (Work, HUE-man, Contact Us) */}
       {activeView !== 'case-study' && (
@@ -330,6 +458,15 @@ export default function App() {
         orbitFrames={orbitFrames}
         projects={projects}
         isModalOpen={anyOverlayOpen}
+        homepageContent={homepageContent}
+        authUser={authUser}
+        isHomepageAdmin={isHomepageAdmin}
+        adminChecking={adminChecking}
+        onSaveHomepageContent={handleSaveHomepageContent}
+        onResetHomepageContent={handleResetHomepageContent}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOutGoogle={handleSignOutGoogle}
+        onEditModeChange={setHomepageEditMode}
         onJumpToStop={jumpToStop}
         onStepToImage={stepToImage}
         onOpenAllWork={openAllWork}
@@ -367,6 +504,12 @@ export default function App() {
           onUpdateBrandText={updateBrandText}
           onUpdateProjectText={updateProjectText}
           onResetBrandEdits={resetBrandEdits}
+          onSaveBrandEditsLive={handleSaveBrandEditsLive}
+          authUser={authUser}
+          isAdmin={isHomepageAdmin}
+          adminChecking={adminChecking}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
         />
       )}
 
@@ -375,6 +518,11 @@ export default function App() {
         <AboutHueManPage
           onBackHome={goHome}
           onOpenWork={openAllWork}
+          authUser={authUser}
+          isAdmin={isHomepageAdmin}
+          adminChecking={adminChecking}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
         />
       )}
 
@@ -384,17 +532,20 @@ export default function App() {
       )}
 
       {/* Friendly Dismissible Idle Scroll Reminder (only when showcase hasn't been scrolled to yet) */}
-      <ScrollReminderPopup
-        activeView={activeView}
-        hasScrolledShowcase={hasScrolledShowcase}
-        onTriggerScroll={() => {
-          if (activeView === 'stage') {
-            triggerScrollStep(1);
-          } else {
-            window.dispatchEvent(new CustomEvent('hue:nudge-scroll'));
-          }
-        }}
-      />
+      {!homepageEditMode && (
+        <ScrollReminderPopup
+          activeView={activeView}
+          hasScrolledShowcase={hasScrolledShowcase}
+          onTriggerScroll={() => {
+            if (activeView === 'stage') {
+              triggerScrollStep(1);
+            } else {
+              window.dispatchEvent(new CustomEvent('hue:nudge-scroll'));
+            }
+          }}
+        />
+      )}
     </div>
+    </ErrorBoundary>
   );
 }

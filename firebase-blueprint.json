@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "HomepageContent": {
+      "title": "Homepage Content",
+      "description": "Publicly readable, owner-editable copy for all 4 editorial stops on the portfolio homepage.",
+      "type": "object",
+      "properties": {
+        "introEyebrow": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "introRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "introDescription": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "introCtaPrimary": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "introCtaNote": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "introCtaSecondary": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workEyebrow": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "workHeadline": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workHeadlineLeft": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "workHeadlineRight": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "workCta": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "briefWord1": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "briefWord2": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "briefWord3": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "briefWord4": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "contactEyebrow": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactHeadline": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactPhoneTagline": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactDescription": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "contactCtaPrimary": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "contactCtaCopy": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "contactCtaBack": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "introEyebrow",
+        "introRole",
+        "introDescription",
+        "introCtaPrimary",
+        "introCtaNote",
+        "introCtaSecondary",
+        "workEyebrow",
+        "workHeadline",
+        "workHeadlineLeft",
+        "workHeadlineRight",
+        "workCta",
+        "briefWord1",
+        "briefWord2",
+        "briefWord3",
+        "briefWord4",
+        "contactEyebrow",
+        "contactHeadline",
+        "contactPhoneTagline",
+        "contactDescription",
+        "contactCtaPrimary",
+        "contactCtaCopy",
+        "contactCtaBack",
+        "contactEmail",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AboutPageContent": {
+      "title": "About Page Content",
+      "description": "Publicly readable, owner-editable copy and structured cards for the HUE-man (About) page.",
+      "type": "object",
+      "properties": {
+        "curvedHeading": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "heroWarning": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "heroBio": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "heroSayHelloLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "heroSeeWorkLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "scrollCueLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "carouselCards": { "type": "array", "description": "Up to 24 carousel capability cards." },
+        "marqueeText": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "cubeFaces": { "type": "array", "description": "Exactly 4 cube face objects." },
+        "pgHudBadge": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "pgHudTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "pgHudSubtitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "pgBottomHint": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "pgImpactTabLabel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "pgSkillsTabLabel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "pgCurrentBadgeLabel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "journeyStops": { "type": "array", "description": "Up to 16 career journey stops." },
+        "toolkitDesignTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "toolkitDesignTags": { "type": "array", "description": "Up to 24 design tool tags." },
+        "toolkitStrategyTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "toolkitStrategyTags": { "type": "array", "description": "Up to 24 strategy skill tags." },
+        "toolkitOriginTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "toolkitOriginDegree": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "toolkitOriginYears": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "toolkitOriginUniversity": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "toolkitOriginLanguages": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "originEyebrow": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "originHeading": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "originPara1": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "originPara2": { "type": "string", "minLength": 0, "maxLength": 1600 },
+        "originArtCaption": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "eggsEyebrow": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "eggsHeadingLead": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "eggsHeadingAccent": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "eggCards": { "type": "array", "description": "Up to 10 easter egg cards." },
+        "capEyebrow": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "capHeading": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "capSub": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "capabilities": { "type": "array", "description": "Up to 16 capability cards." },
+        "footerEyebrow": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "footerHeading": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "footerBody": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "footerEmailCta": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "footerLinkedinCta": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "footerWorkCta": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "footerMeta1": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "footerMeta2": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "footerMeta3": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "modalTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "modalSubtitle": { "type": "string", "minLength": 0, "maxLength": 320 },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "contactPhone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "linkedinLabel": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "linkedinUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "portfolioLabel": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["curvedHeading", "heroBio", "contactEmail", "updatedBy", "updatedAt"]
+    },
+    "PortfolioBrandEdit": {
+      "title": "Portfolio Brand Edit",
+      "description": "Per-brand published overrides for case study copy, banner URL, and URL-backed media slides.",
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "published": { "type": "boolean" },
+        "brandHeader": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "brandText": { "type": "object" },
+        "projectTexts": { "type": "object" },
+        "projectMedia": { "type": "object" },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandId", "published", "brandHeader", "brandText", "projectTexts", "projectMedia", "updatedBy", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Read-only trusted admin registry keyed by Firebase Auth UID (managed strictly outside client SDK).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/siteContent/{docId}": {
+      "schema": { "$ref": "HomepageContent" },
+      "description": "Singleton public site content documents ('homepage' uses HomepageContent; 'about' uses AboutPageContent). Publicly readable via get; writable only by verified owner/admin."
+    },
+    "/portfolioEdits/{brandId}": {
+      "schema": { "$ref": "PortfolioBrandEdit" },
+      "description": "Per-brand published case study overrides. Publicly readable when published == true; writable only by verified owner/admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Trusted admin allowlist. Client writes are forbidden; users may only check their own record."
+    }
+  }
+}

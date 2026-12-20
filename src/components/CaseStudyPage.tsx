@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Check,
   ChevronDown,
@@ -55,7 +56,16 @@ interface CaseStudyPageProps {
   onUpdateBrandHeader?: (brandId: string, headerImage: string) => void;
   onUpdateBrandText?: (brandId: string, patch: Partial<BrandTextEdits>) => void;
   onUpdateProjectText?: (projectId: string, patch: Partial<ProjectTextEdits>) => void;
-  onResetBrandEdits?: (brandId: string) => void;
+  onResetBrandEdits?: (brandId: string) => void | Promise<void>;
+  onSaveBrandEditsLive?: (
+    brandId: string,
+    projectIds: string[]
+  ) => Promise<{ skippedLocalMedia: boolean }>;
+  authUser?: User | null;
+  isAdmin?: boolean;
+  adminChecking?: boolean;
+  onSignInGoogle?: () => Promise<void>;
+  onSignOutGoogle?: () => Promise<void>;
 }
 
 interface FlatSlide {
@@ -1654,6 +1664,12 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
   onUpdateBrandText,
   onUpdateProjectText,
   onResetBrandEdits,
+  onSaveBrandEditsLive,
+  authUser = null,
+  isAdmin = false,
+  adminChecking = false,
+  onSignInGoogle,
+  onSignOutGoogle,
 }) => {
   const brandIndex = useMemo(
     () => Math.max(0, brands.findIndex((b) => b.id === brandId)),
@@ -1826,6 +1842,8 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
   const [replaceCaptionInput, setReplaceCaptionInput] = useState('');
   const [replaceMediaType, setReplaceMediaType] = useState<'auto' | 'image' | 'video' | 'audio' | 'document'>('auto');
   const [replaceBusy, setReplaceBusy] = useState(false);
+  const [savingLive, setSavingLive] = useState(false);
+  const [confirmResetBrand, setConfirmResetBrand] = useState(false);
   const replaceFileInputRef = useRef<HTMLInputElement>(null);
   const bannerTapRef = useRef({ count: 0, lastAt: 0 });
 
@@ -1922,6 +1940,7 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
     setActiveProjectId(brandProjects[0]?.id || '');
     setExpandedVideo(null);
     setEditMode(false);
+    setConfirmResetBrand(false);
     setReplaceTarget(null);
     setReplaceUrlInput('');
     bannerTapRef.current = { count: 0, lastAt: 0 };
@@ -1972,8 +1991,46 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2000);
+    }, 2600);
   }, []);
+
+  const handleSaveBrandLive = useCallback(async () => {
+    if (!onSaveBrandEditsLive) return;
+    if (!authUser) {
+      showToast('Sign in with Google to save live');
+      return;
+    }
+    setSavingLive(true);
+    try {
+      const res = await onSaveBrandEditsLive(
+        brand.id,
+        brandProjects.map((p) => p.id)
+      );
+      showToast(
+        res.skippedLocalMedia
+          ? 'Saved live (local file uploads stay on this device)'
+          : 'Saved permanently for all visitors'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('Missing or insufficient permissions')
+          ? 'Only the site owner can publish live changes'
+          : 'Could not save live right now';
+      showToast(msg);
+    } finally {
+      setSavingLive(false);
+    }
+  }, [authUser, brand.id, brandProjects, onSaveBrandEditsLive, showToast]);
+
+  const handleResetBrandLive = useCallback(async () => {
+    setConfirmResetBrand(false);
+    try {
+      await onResetBrandEdits?.(brand.id);
+      showToast('Restored original content');
+    } catch {
+      showToast('Could not reset content');
+    }
+  }, [brand.id, onResetBrandEdits, showToast]);
 
   // Bi-directional sync: slide -> deliverable tab
   const goToSlide = useCallback(
@@ -3417,15 +3474,22 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
           {/* 2B. Balanced Desktop Showcase (~870 x 680 px) & Responsive Tablet/Laptop Adjustment */}
           <div className="flex-1 min-h-0 flex flex-col justify-center pt-3.5 transition-all duration-[540ms] ease-[cubic-bezier(0.16,1,0.3,1)]">
             {editMode && (
-              <div className="shrink-0 mb-2.5 px-3.5 py-1.5 rounded-[12px] bg-[#111111] text-white flex items-center justify-between gap-3 text-xs">
+              <div
+                data-edit-toolbar="true"
+                className="shrink-0 mb-2.5 px-3.5 py-1.5 rounded-[12px] bg-[#111111] text-white flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-[#FFAE00] shrink-0" />
                   <span className="font-semibold">Editing {brand.name}</span>
-                  <span className="text-white/55 truncate hidden sm:inline">
-                    Click any text to edit · Tap banner 4× or Done when finished
+                  <span className="text-white/55 truncate hidden lg:inline">
+                    {!authUser
+                      ? 'Sign in to publish changes live'
+                      : !isAdmin && !adminChecking
+                      ? `Signed in as ${authUser.email}`
+                      : 'Click any text to edit · Hit Save Live to publish'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   {activeProject && (
                     <button
                       type="button"
@@ -3442,28 +3506,79 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
                       <span>Add Media</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    data-no-hue-hover
-                    onClick={() => {
-                      onResetBrandEdits?.(brand.id);
-                      showToast('Restored original content');
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white/85 text-[11px] font-medium cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Reset</span>
-                  </button>
+
+                  {!authUser ? (
+                    <button
+                      type="button"
+                      data-no-hue-hover
+                      onClick={() => onSignInGoogle?.().catch(() => showToast('Sign-in cancelled'))}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFAE00] text-[#111111] text-[11px] font-bold cursor-pointer"
+                    >
+                      <span>Sign in with Google</span>
+                    </button>
+                  ) : !adminChecking && !isAdmin ? (
+                    <button
+                      type="button"
+                      data-no-hue-hover
+                      onClick={() => onSignOutGoogle?.().catch(() => {})}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      <span>Switch account</span>
+                    </button>
+                  ) : !adminChecking ? (
+                    <button
+                      type="button"
+                      data-no-hue-hover
+                      disabled={savingLive}
+                      onClick={handleSaveBrandLive}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFAE00] hover:bg-[#ffb924] disabled:opacity-50 text-[#111111] text-[11px] font-bold cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{savingLive ? 'Saving…' : 'Save Live'}</span>
+                    </button>
+                  ) : null}
+
+                  {!confirmResetBrand ? (
+                    <button
+                      type="button"
+                      data-no-hue-hover
+                      disabled={savingLive}
+                      onClick={() => setConfirmResetBrand(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white/85 text-[11px] font-medium cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-no-hue-hover
+                        onClick={handleResetBrandLive}
+                        className="px-2.5 py-1 rounded-full bg-red-500 hover:bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Confirm reset
+                      </button>
+                      <button
+                        type="button"
+                        data-no-hue-hover
+                        onClick={() => setConfirmResetBrand(false)}
+                        className="px-2 py-1 rounded-full bg-white/12 text-white/80 text-[11px] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     data-no-hue-hover
                     onClick={() => {
                       setEditMode(false);
+                      setConfirmResetBrand(false);
                       setReplaceTarget(null);
                     }}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFAE00] text-[#111111] text-[11px] font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/16 hover:bg-white/26 text-white text-[11px] font-semibold cursor-pointer"
                   >
-                    <Check className="w-3 h-3" />
                     <span>Done</span>
                   </button>
                 </div>
@@ -3934,12 +4049,15 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
         {/* 3B. CENTRAL FRAMELESS VISUAL SWIPE STAGE */}
         <div className="pt-[50px] pb-[122px] flex flex-col flex-1 min-h-0">
           {editMode && (
-            <div className="shrink-0 mx-3 mt-1.5 px-3 py-1.5 rounded-[10px] bg-[#111111] text-white flex items-center justify-between gap-2 text-[11px]">
+            <div
+              data-edit-toolbar="true"
+              className="shrink-0 mx-3 mt-1.5 px-3 py-1.5 rounded-[10px] bg-[#111111] text-white flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+            >
               <span className="font-semibold truncate flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FFAE00] shrink-0" />
                 Editing
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {activeProject && (
                   <button
                     type="button"
@@ -3952,28 +4070,67 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
                     }}
                     className="px-2 py-0.5 rounded-full bg-white/15 font-medium cursor-pointer"
                   >
-                    + Add Media
+                    + Media
+                  </button>
+                )}
+                {!authUser ? (
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    onClick={() => onSignInGoogle?.().catch(() => showToast('Sign-in cancelled'))}
+                    className="px-2.5 py-0.5 rounded-full bg-[#FFAE00] text-[#111111] font-bold cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                ) : !adminChecking && !isAdmin ? (
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    onClick={() => onSignOutGoogle?.().catch(() => {})}
+                    className="px-2 py-0.5 rounded-full bg-white/12 text-white cursor-pointer"
+                  >
+                    Switch
+                  </button>
+                ) : !adminChecking ? (
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    disabled={savingLive}
+                    onClick={handleSaveBrandLive}
+                    className="px-2.5 py-0.5 rounded-full bg-[#FFAE00] disabled:opacity-50 text-[#111111] font-bold cursor-pointer"
+                  >
+                    {savingLive ? 'Saving…' : 'Save Live'}
+                  </button>
+                ) : null}
+                {!confirmResetBrand ? (
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    disabled={savingLive}
+                    onClick={() => setConfirmResetBrand(true)}
+                    className="px-2 py-0.5 rounded-full bg-white/12 text-white/85 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    onClick={handleResetBrandLive}
+                    className="px-2 py-0.5 rounded-full bg-red-500 text-white font-bold cursor-pointer"
+                  >
+                    Confirm?
                   </button>
                 )}
                 <button
                   type="button"
                   data-no-hue-hover
                   onClick={() => {
-                    onResetBrandEdits?.(brand.id);
-                    showToast('Restored original content');
-                  }}
-                  className="px-2 py-0.5 rounded-full bg-white/12 text-white/85 cursor-pointer"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  data-no-hue-hover
-                  onClick={() => {
                     setEditMode(false);
+                    setConfirmResetBrand(false);
                     setReplaceTarget(null);
                   }}
-                  className="px-2.5 py-0.5 rounded-full bg-[#FFAE00] text-[#111111] font-semibold cursor-pointer"
+                  className="px-2 py-0.5 rounded-full bg-white/16 text-white font-semibold cursor-pointer"
                 >
                   Done
                 </button>

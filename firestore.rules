@@ -1,0 +1,349 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'madhukar.buzz@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function homepageAllowedKeys() {
+      return [
+        'introEyebrow',
+        'introRole',
+        'introDescription',
+        'introCtaPrimary',
+        'introCtaNote',
+        'introCtaSecondary',
+        'workEyebrow',
+        'workHeadline',
+        'workHeadlineLeft',
+        'workHeadlineRight',
+        'workCta',
+        'briefWord1',
+        'briefWord2',
+        'briefWord3',
+        'briefWord4',
+        'contactEyebrow',
+        'contactHeadline',
+        'contactPhoneTagline',
+        'contactDescription',
+        'contactCtaPrimary',
+        'contactCtaCopy',
+        'contactCtaBack',
+        'contactEmail',
+        'updatedBy',
+        'updatedAt'
+      ];
+    }
+
+    function isValidHomepageContent(data) {
+      return data is map
+        && data.keys().hasAll(homepageAllowedKeys())
+        && data.keys().hasOnly(homepageAllowedKeys())
+        && isValidStr(data.introEyebrow, 1, 60)
+        && isValidStr(data.introRole, 1, 80)
+        && isValidStr(data.introDescription, 1, 500)
+        && isValidStr(data.introCtaPrimary, 1, 60)
+        && isValidStr(data.introCtaNote, 0, 80)
+        && isValidStr(data.introCtaSecondary, 1, 60)
+        && isValidStr(data.workEyebrow, 1, 40)
+        && isValidStr(data.workHeadline, 1, 80)
+        && isValidStr(data.workHeadlineLeft, 1, 40)
+        && isValidStr(data.workHeadlineRight, 1, 60)
+        && isValidStr(data.workCta, 1, 60)
+        && isValidStr(data.briefWord1, 1, 30)
+        && isValidStr(data.briefWord2, 1, 30)
+        && isValidStr(data.briefWord3, 1, 30)
+        && isValidStr(data.briefWord4, 1, 30)
+        && isValidStr(data.contactEyebrow, 1, 80)
+        && isValidStr(data.contactHeadline, 1, 80)
+        && isValidStr(data.contactPhoneTagline, 1, 160)
+        && isValidStr(data.contactDescription, 1, 400)
+        && isValidStr(data.contactCtaPrimary, 1, 60)
+        && isValidStr(data.contactCtaCopy, 1, 60)
+        && isValidStr(data.contactCtaBack, 1, 60)
+        && isValidStr(data.contactEmail, 5, 120)
+        && data.contactEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function aboutAllowedKeys() {
+      return [
+        'curvedHeading',
+        'heroWarning',
+        'heroBio',
+        'heroSayHelloLabel',
+        'heroSeeWorkLabel',
+        'scrollCueLabel',
+        'carouselCards',
+        'marqueeText',
+        'cubeFaces',
+        'pgHudBadge',
+        'pgHudTitle',
+        'pgHudSubtitle',
+        'pgBottomHint',
+        'pgImpactTabLabel',
+        'pgSkillsTabLabel',
+        'pgCurrentBadgeLabel',
+        'journeyStops',
+        'toolkitDesignTitle',
+        'toolkitDesignTags',
+        'toolkitStrategyTitle',
+        'toolkitStrategyTags',
+        'toolkitOriginTitle',
+        'toolkitOriginDegree',
+        'toolkitOriginYears',
+        'toolkitOriginUniversity',
+        'toolkitOriginLanguages',
+        'originEyebrow',
+        'originHeading',
+        'originPara1',
+        'originPara2',
+        'originArtCaption',
+        'eggsEyebrow',
+        'eggsHeadingLead',
+        'eggsHeadingAccent',
+        'eggCards',
+        'capEyebrow',
+        'capHeading',
+        'capSub',
+        'capabilities',
+        'footerEyebrow',
+        'footerHeading',
+        'footerBody',
+        'footerEmailCta',
+        'footerLinkedinCta',
+        'footerWorkCta',
+        'footerMeta1',
+        'footerMeta2',
+        'footerMeta3',
+        'modalTitle',
+        'modalSubtitle',
+        'contactEmail',
+        'contactPhone',
+        'linkedinLabel',
+        'linkedinUrl',
+        'portfolioLabel',
+        'updatedBy',
+        'updatedAt'
+      ];
+    }
+
+    function isValidAboutContent(data) {
+      return data is map
+        && data.keys().hasAll(aboutAllowedKeys())
+        && data.keys().hasOnly(aboutAllowedKeys())
+        && isValidStr(data.curvedHeading, 0, 120)
+        && isValidStr(data.heroWarning, 0, 240)
+        && isValidStr(data.heroBio, 0, 2000)
+        && isValidStr(data.heroSayHelloLabel, 0, 80)
+        && isValidStr(data.heroSeeWorkLabel, 0, 80)
+        && isValidStr(data.scrollCueLabel, 0, 80)
+        && isBoundedList(data.carouselCards, 24)
+        && (data.carouselCards.size() == 0 || data.carouselCards[0] is map)
+        && isValidStr(data.marqueeText, 0, 240)
+        && isBoundedList(data.cubeFaces, 4)
+        && (data.cubeFaces.size() == 0 || data.cubeFaces[0] is map)
+        && isValidStr(data.pgHudBadge, 0, 60)
+        && isValidStr(data.pgHudTitle, 0, 80)
+        && isValidStr(data.pgHudSubtitle, 0, 120)
+        && isValidStr(data.pgBottomHint, 0, 60)
+        && isValidStr(data.pgImpactTabLabel, 0, 60)
+        && isValidStr(data.pgSkillsTabLabel, 0, 60)
+        && isValidStr(data.pgCurrentBadgeLabel, 0, 60)
+        && isBoundedList(data.journeyStops, 16)
+        && (data.journeyStops.size() == 0 || data.journeyStops[0] is map)
+        && isValidStr(data.toolkitDesignTitle, 0, 80)
+        && isBoundedList(data.toolkitDesignTags, 24)
+        && (data.toolkitDesignTags.size() == 0 || data.toolkitDesignTags[0] is string)
+        && isValidStr(data.toolkitStrategyTitle, 0, 80)
+        && isBoundedList(data.toolkitStrategyTags, 24)
+        && (data.toolkitStrategyTags.size() == 0 || data.toolkitStrategyTags[0] is string)
+        && isValidStr(data.toolkitOriginTitle, 0, 80)
+        && isValidStr(data.toolkitOriginDegree, 0, 120)
+        && isValidStr(data.toolkitOriginYears, 0, 80)
+        && isValidStr(data.toolkitOriginUniversity, 0, 160)
+        && isValidStr(data.toolkitOriginLanguages, 0, 120)
+        && isValidStr(data.originEyebrow, 0, 80)
+        && isValidStr(data.originHeading, 0, 140)
+        && isValidStr(data.originPara1, 0, 1200)
+        && isValidStr(data.originPara2, 0, 1600)
+        && isValidStr(data.originArtCaption, 0, 80)
+        && isValidStr(data.eggsEyebrow, 0, 80)
+        && isValidStr(data.eggsHeadingLead, 0, 100)
+        && isValidStr(data.eggsHeadingAccent, 0, 100)
+        && isBoundedList(data.eggCards, 10)
+        && (data.eggCards.size() == 0 || data.eggCards[0] is map)
+        && isValidStr(data.capEyebrow, 0, 60)
+        && isValidStr(data.capHeading, 0, 100)
+        && isValidStr(data.capSub, 0, 300)
+        && isBoundedList(data.capabilities, 16)
+        && (data.capabilities.size() == 0 || data.capabilities[0] is map)
+        && isValidStr(data.footerEyebrow, 0, 80)
+        && isValidStr(data.footerHeading, 0, 240)
+        && isValidStr(data.footerBody, 0, 1200)
+        && isValidStr(data.footerEmailCta, 0, 80)
+        && isValidStr(data.footerLinkedinCta, 0, 80)
+        && isValidStr(data.footerWorkCta, 0, 80)
+        && isValidStr(data.footerMeta1, 0, 120)
+        && isValidStr(data.footerMeta2, 0, 120)
+        && isValidStr(data.footerMeta3, 0, 120)
+        && isValidStr(data.modalTitle, 0, 80)
+        && isValidStr(data.modalSubtitle, 0, 320)
+        && isValidStr(data.contactEmail, 5, 120)
+        && data.contactEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidStr(data.contactPhone, 0, 40)
+        && isValidStr(data.linkedinLabel, 0, 120)
+        && isValidStr(data.linkedinUrl, 0, 300)
+        && isValidStr(data.portfolioLabel, 0, 120)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function portfolioEditAllowedKeys() {
+      return [
+        'brandId',
+        'published',
+        'brandHeader',
+        'brandText',
+        'projectTexts',
+        'projectMedia',
+        'updatedBy',
+        'updatedAt'
+      ];
+    }
+
+    function brandTextAllowedKeys() {
+      return [
+        'name',
+        'industry',
+        'eyebrow',
+        'summary',
+        'role',
+        'deliverables',
+        'liveUrl',
+        'liveUrlLabel',
+        'typeToken'
+      ];
+    }
+
+    function isValidPortfolioEdit(data, docId) {
+      return data is map
+        && data.keys().hasAll(portfolioEditAllowedKeys())
+        && data.keys().hasOnly(portfolioEditAllowedKeys())
+        && isValidId(data.brandId)
+        && data.brandId.size() <= 64
+        && data.brandId == docId
+        && data.published is bool
+        && data.published == true
+        && isValidStr(data.brandHeader, 0, 2000)
+        && data.brandText is map
+        && data.brandText.keys().hasOnly(brandTextAllowedKeys())
+        && data.projectTexts is map
+        && data.projectTexts.size() <= 25
+        && data.projectMedia is map
+        && data.projectMedia.size() <= 25
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Trusted admin allowlist — managed strictly outside client SDK
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Public singleton site content ('homepage' and 'about') — owner-only writes
+    match /siteContent/{docId} {
+      allow get: if isValidId(docId) && (docId == 'homepage' || docId == 'about');
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && (
+          (docId == 'homepage' && isValidHomepageContent(incoming()))
+          || (docId == 'about' && isValidAboutContent(incoming()))
+        )
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(docId)
+        && (
+          (docId == 'homepage'
+            && isValidHomepageContent(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(homepageAllowedKeys()))
+          || (docId == 'about'
+            && isValidAboutContent(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(aboutAllowedKeys()))
+        )
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidId(docId)
+        && (docId == 'homepage' || docId == 'about')
+        && isAdmin();
+    }
+
+    // Public per-brand case study overrides — owner-only writes
+    match /portfolioEdits/{brandId} {
+      allow get: if isValidId(brandId);
+      allow list: if resource.data.published == true;
+
+      allow create: if isSignedIn()
+        && isValidId(brandId)
+        && isValidPortfolioEdit(incoming(), brandId)
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(brandId)
+        && isValidPortfolioEdit(incoming(), brandId)
+        && incoming().brandId == existing().brandId
+        && incoming().diff(existing()).affectedKeys().hasOnly(portfolioEditAllowedKeys())
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidId(brandId)
+        && isAdmin();
+    }
+  }
+}

@@ -1,3 +1,16 @@
+import {
+  deleteDoc,
+  doc,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import {
+  db,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+  queryPublishedPortfolioEditsRest,
+} from '../firebase';
 import { BrandItem, MediaSlide, ProjectItem } from '../types/portfolio';
 
 export interface BrandTextEdits {
@@ -306,4 +319,186 @@ export function fileToOptimizedDataUrl(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+const PORTFOLIO_COLLECTION = 'portfolioEdits';
+const BRAND_TEXT_KEYS: Array<keyof BrandTextEdits> = [
+  'name',
+  'industry',
+  'eyebrow',
+  'summary',
+  'role',
+  'deliverables',
+  'liveUrl',
+  'liveUrlLabel',
+  'typeToken',
+];
+
+function stripUndefined<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
+function isRemoteOrAssetUrl(url?: string): boolean {
+  if (!url) return false;
+  if (url.startsWith(BLOB_PREFIX)) return false;
+  if (url.startsWith('data:')) {
+    // Only allow compact data URLs in Firestore to stay well beneath the 1MB doc limit
+    return url.length < 180_000;
+  }
+  return true;
+}
+
+export async function fetchAllPortfolioEditsFromFirestore(): Promise<PortfolioMediaEdits> {
+  const result: PortfolioMediaEdits = {
+    projectMedia: {},
+    brandHeaders: {},
+    brandTexts: {},
+    projectTexts: {},
+  };
+
+  try {
+    const docs = await queryPublishedPortfolioEditsRest();
+    for (const docSnap of docs) {
+      const data = docSnap.data as {
+        brandId?: string;
+        brandHeader?: string;
+        brandText?: BrandTextEdits;
+        projectTexts?: Record<string, ProjectTextEdits>;
+        projectMedia?: Record<string, MediaSlide[]>;
+      };
+      const bId = data.brandId || docSnap.id;
+      if (data.brandHeader && typeof data.brandHeader === 'string') {
+        result.brandHeaders[bId] = data.brandHeader;
+      }
+      if (data.brandText && typeof data.brandText === 'object') {
+        result.brandTexts[bId] = data.brandText;
+      }
+      if (data.projectTexts && typeof data.projectTexts === 'object') {
+        for (const [pid, pText] of Object.entries(data.projectTexts)) {
+          if (pText && typeof pText === 'object') {
+            result.projectTexts[pid] = pText;
+          }
+        }
+      }
+      if (data.projectMedia && typeof data.projectMedia === 'object') {
+        for (const [pid, slides] of Object.entries(data.projectMedia)) {
+          if (Array.isArray(slides)) {
+            result.projectMedia[pid] = slides;
+          }
+        }
+      }
+    }
+    return result;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return result;
+    }
+    handleFirestoreError(error, OperationType.LIST, PORTFOLIO_COLLECTION);
+  }
+}
+
+export function mergePortfolioEdits(
+  localEdits: PortfolioMediaEdits,
+  remoteEdits: PortfolioMediaEdits
+): PortfolioMediaEdits {
+  return {
+    projectMedia: { ...localEdits.projectMedia, ...remoteEdits.projectMedia },
+    brandHeaders: { ...localEdits.brandHeaders, ...remoteEdits.brandHeaders },
+    brandTexts: { ...localEdits.brandTexts, ...remoteEdits.brandTexts },
+    projectTexts: { ...localEdits.projectTexts, ...remoteEdits.projectTexts },
+  };
+}
+
+export async function saveBrandEditsToFirestore(
+  brandId: string,
+  projectIds: string[],
+  edits: PortfolioMediaEdits,
+  userId: string
+): Promise<{ skippedLocalMedia: boolean }> {
+  let skippedLocalMedia = false;
+
+  const rawHeader = edits.brandHeaders[brandId] || '';
+  let brandHeader = '';
+  if (rawHeader) {
+    if (isRemoteOrAssetUrl(rawHeader) && rawHeader.length <= 2000) {
+      brandHeader = rawHeader;
+    } else {
+      skippedLocalMedia = true;
+    }
+  }
+
+  const rawBrandText = edits.brandTexts?.[brandId] || {};
+  const brandText: Record<string, string> = {};
+  for (const key of BRAND_TEXT_KEYS) {
+    const val = rawBrandText[key];
+    if (typeof val === 'string') {
+      brandText[key] = val;
+    }
+  }
+
+  const projectTexts: Record<string, ProjectTextEdits> = {};
+  const projectMedia: Record<string, MediaSlide[]> = {};
+
+  for (const pid of projectIds.slice(0, 25)) {
+    const pText = edits.projectTexts?.[pid];
+    if (pText && typeof pText === 'object') {
+      projectTexts[pid] = stripUndefined(pText);
+    }
+
+    const slides = edits.projectMedia?.[pid];
+    if (Array.isArray(slides)) {
+      const cleanedSlides: MediaSlide[] = [];
+      for (const slide of slides.slice(0, 80)) {
+        const hasLocalSrc =
+          (slide.src && !isRemoteOrAssetUrl(slide.src)) ||
+          (slide.videoSrc && !isRemoteOrAssetUrl(slide.videoSrc)) ||
+          (slide.audioSrc && !isRemoteOrAssetUrl(slide.audioSrc)) ||
+          (slide.poster && !isRemoteOrAssetUrl(slide.poster));
+        if (hasLocalSrc) {
+          skippedLocalMedia = true;
+          continue;
+        }
+        cleanedSlides.push(stripUndefined(slide));
+      }
+      projectMedia[pid] = cleanedSlides;
+    }
+  }
+
+  const docPath = `${PORTFOLIO_COLLECTION}/${brandId}`;
+  try {
+    await setDoc(doc(db, PORTFOLIO_COLLECTION, brandId), {
+      brandId,
+      published: true,
+      brandHeader,
+      brandText,
+      projectTexts,
+      projectMedia,
+      updatedBy: userId,
+      updatedAt: serverTimestamp(),
+    });
+    return { skippedLocalMedia };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function resetBrandEditsInFirestore(brandId: string): Promise<void> {
+  const docPath = `${PORTFOLIO_COLLECTION}/${brandId}`;
+  try {
+    await deleteDoc(doc(db, PORTFOLIO_COLLECTION, brandId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
 }

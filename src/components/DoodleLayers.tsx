@@ -976,7 +976,7 @@ export const BehindTheCurtainsLayer: React.FC<BehindTheCurtainsProps> = React.me
           <span>Team Leadership</span>
         </DraggableBagItem>
 
-        <DraggableBagItem x="50%" y="91%" rot="-1deg" stagger="0.36s" tier="note" disabled={sketchMode}>
+        <DraggableBagItem x="50%" y="94%" rot="-1deg" stagger="0.36s" tier="note" disabled={sketchMode}>
           <span className="sm:hidden">drag words · or tap pencil ↑</span>
           <span className="hidden sm:inline">drag anything around · or grab the pencil ↑</span>
         </DraggableBagItem>

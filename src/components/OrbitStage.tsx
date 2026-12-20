@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { motion } from 'motion/react';
 import { Check, Copy } from 'lucide-react';
 import { BRANDS, STOP1_FLASH_FRAMES } from '../data/portfolioData';
@@ -7,6 +8,13 @@ import { SlideVisual } from './SlideVisual';
 import { BehindTheCurtainsLayer, RigDoodles } from './DoodleLayers';
 import { IridescentLiquidField } from './IridescentLiquidField';
 import { AmbientBackdrop } from './AmbientBackdrop';
+import { HomeEditable } from './HomeEditable';
+import { HomepageEditToolbar } from './HomepageEditToolbar';
+import {
+  HOMEPAGE_FIELD_LIMITS,
+  HomepageContent,
+  sanitizeHomepageContent,
+} from '../utils/homepageContent';
 
 interface OrbitStageProps {
   activeStop: number;
@@ -15,6 +23,15 @@ interface OrbitStageProps {
   orbitFrames: Record<number, string>;
   projects: ProjectItem[];
   isModalOpen: boolean;
+  homepageContent: HomepageContent;
+  authUser: User | null;
+  isHomepageAdmin: boolean;
+  adminChecking: boolean;
+  onSaveHomepageContent: (next: HomepageContent) => Promise<void>;
+  onResetHomepageContent: () => Promise<void>;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+  onEditModeChange: (active: boolean) => void;
   onJumpToStop: (stopIdx: number) => void;
   onStepToImage: (dir: number) => void;
   onOpenAllWork: () => void;
@@ -30,56 +47,56 @@ const ORBIT_FRAME_DEGREES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
 const ZOOM_KEYS = [
   {
     deg: 0,
-    scale: 1.14,
+    scale: 1.12,
     shiftXRatio: -0.14,
-    shiftYRatio: -0.055,
+    shiftYRatio: 0.015,
     tabletShiftXRatio: -0.19,
-    tabletShiftYRatio: 0.01,
-    tabletScale: 1.03,
+    tabletShiftYRatio: 0.045,
+    tabletScale: 1.16,
     phoneShiftYRatio: 0.045,
     phoneScale: 1.26,
   },
   {
     deg: 90,
-    scale: 1.19,
+    scale: 1.11,
     shiftXRatio: -0.135,
-    shiftYRatio: -0.055,
-    tabletShiftXRatio: -0.2,
-    tabletShiftYRatio: 0.01,
-    tabletScale: 1.06,
+    shiftYRatio: 0.035,
+    tabletShiftXRatio: -0.22,
+    tabletShiftYRatio: 0.055,
+    tabletScale: 1.22,
     phoneShiftYRatio: 0.025,
     phoneScale: 1.3,
   },
   {
     deg: 180,
-    scale: 1.0,
+    scale: 0.94,
     shiftXRatio: 0.0,
-    shiftYRatio: -0.05,
+    shiftYRatio: 0.05,
     tabletShiftXRatio: 0.0,
-    tabletShiftYRatio: 0.02,
-    tabletScale: 1.05,
-    phoneShiftYRatio: 0.055,
+    tabletShiftYRatio: 0.095,
+    tabletScale: 0.98,
+    phoneShiftYRatio: 0.095,
     phoneScale: 1.29,
   },
   {
     deg: 270,
-    scale: 1.12,
+    scale: 1.1,
     shiftXRatio: -0.155,
-    shiftYRatio: -0.068,
-    tabletShiftXRatio: -0.19,
-    tabletShiftYRatio: 0.01,
-    tabletScale: 1.0,
+    shiftYRatio: 0.01,
+    tabletShiftXRatio: -0.21,
+    tabletShiftYRatio: 0.055,
+    tabletScale: 1.24,
     phoneShiftYRatio: 0.04,
     phoneScale: 1.4,
   },
   {
     deg: 360,
-    scale: 1.14,
+    scale: 1.12,
     shiftXRatio: -0.14,
-    shiftYRatio: -0.055,
+    shiftYRatio: 0.015,
     tabletShiftXRatio: -0.19,
-    tabletShiftYRatio: 0.01,
-    tabletScale: 1.03,
+    tabletShiftYRatio: 0.045,
+    tabletScale: 1.16,
     phoneShiftYRatio: 0.045,
     phoneScale: 1.26,
   },
@@ -300,6 +317,15 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   orbitFrames,
   projects,
   isModalOpen,
+  homepageContent,
+  authUser,
+  isHomepageAdmin,
+  adminChecking,
+  onSaveHomepageContent,
+  onResetHomepageContent,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onEditModeChange,
   onJumpToStop,
   onStepToImage,
   onOpenAllWork,
@@ -338,6 +364,151 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   const [isPhoneViewport, setIsPhoneViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
   );
+
+  // Secret 5-tap flapping honeybee edit mode state
+  const [editMode, setEditMode] = useState(false);
+  const [draftContent, setDraftContent] = useState<HomepageContent>(homepageContent);
+  const [savingHome, setSavingHome] = useState(false);
+  const [editFeedback, setEditFeedback] = useState<{ type: 'ok' | 'error'; message: string } | null>(
+    null
+  );
+  const [beeBounce, setBeeBounce] = useState(false);
+  const beeTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draftContent) !== JSON.stringify(homepageContent),
+    [draftContent, homepageContent]
+  );
+
+  useEffect(() => {
+    if (!editMode || !isDirty) {
+      setDraftContent(homepageContent);
+    }
+  }, [homepageContent, editMode, isDirty]);
+
+  useEffect(() => {
+    onEditModeChange(editMode);
+  }, [editMode, onEditModeChange]);
+
+  useEffect(() => {
+    if (isModalOpen && editMode) {
+      setEditMode(false);
+    }
+  }, [isModalOpen, editMode]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  const flashFeedback = useCallback((type: 'ok' | 'error', message: string) => {
+    setEditFeedback({ type, message });
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setEditFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 3400);
+  }, []);
+
+  const displayContent = editMode ? draftContent : homepageContent;
+
+  const updateField = useCallback(
+    <K extends keyof HomepageContent>(key: K, value: HomepageContent[K]) => {
+      setDraftContent((prev) => {
+        const next: HomepageContent = { ...prev, [key]: value };
+        // Keep phone/tablet headline synced gently when editing desktop split parts or vice versa
+        if (key === 'workHeadlineLeft' || key === 'workHeadlineRight') {
+          next.workHeadline = `${next.workHeadlineLeft}${next.workHeadlineRight}`.slice(
+            0,
+            HOMEPAGE_FIELD_LIMITS.workHeadline.max
+          );
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleBeeTap = useCallback(() => {
+    const now = Date.now();
+    if (now - beeTapsRef.current.lastAt > 2500) {
+      beeTapsRef.current.count = 0;
+    }
+    beeTapsRef.current.count += 1;
+    beeTapsRef.current.lastAt = now;
+
+    setBeeBounce(true);
+    window.setTimeout(() => setBeeBounce(false), 180);
+
+    if (beeTapsRef.current.count >= 5) {
+      beeTapsRef.current.count = 0;
+      setEditMode((prev) => {
+        const next = !prev;
+        if (next) {
+          setDraftContent(homepageContent);
+          setEditFeedback(null);
+        }
+        return next;
+      });
+    }
+  }, [homepageContent]);
+
+  const handleSaveLive = useCallback(async () => {
+    const { error } = sanitizeHomepageContent(draftContent);
+    if (error) {
+      flashFeedback('error', error);
+      return;
+    }
+    setSavingHome(true);
+    try {
+      await onSaveHomepageContent(draftContent);
+      flashFeedback('ok', 'Saved permanently for all visitors.');
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('Missing or insufficient permissions')
+          ? 'You do not have permission to edit the live homepage.'
+          : 'Could not save changes. Please try again.';
+      flashFeedback('error', msg);
+    } finally {
+      setSavingHome(false);
+    }
+  }, [draftContent, onSaveHomepageContent, flashFeedback]);
+
+  const handleResetLive = useCallback(async () => {
+    setSavingHome(true);
+    try {
+      await onResetHomepageContent();
+      flashFeedback('ok', 'Homepage restored to default copy.');
+    } catch {
+      flashFeedback('error', 'Could not reset homepage copy.');
+    } finally {
+      setSavingHome(false);
+    }
+  }, [onResetHomepageContent, flashFeedback]);
+
+  const handleDiscardEdits = useCallback(() => {
+    setDraftContent(homepageContent);
+    flashFeedback('ok', 'Unsaved edits discarded.');
+  }, [homepageContent, flashFeedback]);
+
+  const handleSignInClick = useCallback(async () => {
+    try {
+      await onSignInGoogle();
+    } catch {
+      flashFeedback('error', 'Sign-in was cancelled or blocked.');
+    }
+  }, [onSignInGoogle, flashFeedback]);
+
+  const handleSignOutClick = useCallback(async () => {
+    try {
+      await onSignOutGoogle();
+      setEditFeedback(null);
+    } catch {
+      flashFeedback('error', 'Could not sign out right now.');
+    }
+  }, [onSignOutGoogle, flashFeedback]);
 
   // Pre-decode all 8 high-res portrait PNGs into GPU memory once on mount/change so crossfades never hitch
   useEffect(() => {
@@ -598,8 +769,8 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           : isTablet
           ? Math.round(vh * 0.165)
           : idx === 1
-          ? Math.round(vh * 0.04)
-          : Math.round(-vh * 0.025);
+          ? Math.round(vh * 0.08)
+          : Math.round(vh * 0.015);
 
         if (el) {
           el.style.visibility = 'visible';
@@ -743,7 +914,8 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   }, [projects]);
 
   const handleCopyEmail = () => {
-    const email = 'madhukar.khare22@gmail.com';
+    if (editMode) return;
+    const email = displayContent.contactEmail;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(email).catch(() => {});
     }
@@ -769,7 +941,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         }`}
       >
         {/* Top Runner Strip (scrolls left endlessly behind upper portrait) */}
-        <div className="absolute inset-x-0 top-[26%] sm:top-[25%] lg:top-[28%] overflow-hidden">
+        <div className="absolute inset-x-0 top-[26%] sm:top-[25%] lg:top-[32%] overflow-hidden">
           <div className="client-runner-left flex w-max items-center">
             {[0, 1].map((dup) => (
               <div
@@ -793,7 +965,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         </div>
 
         {/* Middle Runner Strip (scrolls right endlessly behind mid portrait) */}
-        <div className="absolute inset-x-0 top-[38%] sm:top-[37%] lg:top-[41%] overflow-hidden">
+        <div className="absolute inset-x-0 top-[38%] sm:top-[37%] lg:top-[45%] overflow-hidden">
           <div className="client-runner-right flex w-max items-center">
             {[0, 1].map((dup) => (
               <div
@@ -817,7 +989,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         </div>
 
         {/* Third Runner Strip (scrolls left endlessly behind lower portrait) */}
-        <div className="absolute inset-x-0 top-[50%] sm:top-[49%] lg:top-[54%] overflow-hidden">
+        <div className="absolute inset-x-0 top-[50%] sm:top-[49%] lg:top-[58%] overflow-hidden">
           <div className="client-runner-left-slow flex w-max items-center">
             {[0, 1].map((dup) => (
               <div
@@ -894,17 +1066,28 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       </div>
 
       {/* Phone-Only Unified Top Display Headings (All 4 stops keep headings on top near portrait, clear of top-right nav) */}
-      <div className="sm:hidden fixed inset-x-0 top-[max(60px,7vh)] z-[15] pointer-events-none flex justify-center">
+      <div
+        className={`sm:hidden fixed inset-x-0 top-[max(72px,8.8vh)] flex justify-center ${
+          editMode ? 'z-[45] pointer-events-auto' : 'z-[15] pointer-events-none'
+        }`}
+      >
         {/* Phone Stop 0 Top Heading */}
         <div
           ref={(el) => {
             phoneTopRefs.current[0] = el;
           }}
-          className="absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity]"
+          className={`absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity] ${
+            editMode && activeStop !== 0 ? 'pointer-events-none' : ''
+          }`}
         >
           <div className="mb-[-6px] -ml-14">
             <span className="font-hand text-[clamp(36px,9.8vw,46px)] font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg]">
-              Hi, I&apos;m
+              <HomeEditable
+                value={displayContent.introEyebrow}
+                maxLength={HOMEPAGE_FIELD_LIMITS.introEyebrow.max}
+                editMode={editMode && activeStop === 0}
+                onChange={(v) => updateField('introEyebrow', v)}
+              />
             </span>
           </div>
           <NameMorph
@@ -912,7 +1095,12 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             sizeClass="text-[clamp(44px,12vw,56px)]"
           />
           <p className="text-[clamp(20px,5.5vw,25px)] font-semibold tracking-[-0.03em] leading-[1.15] text-[#c7c9ce] mt-1">
-            Creative Director
+            <HomeEditable
+              value={displayContent.introRole}
+              maxLength={HOMEPAGE_FIELD_LIMITS.introRole.max}
+              editMode={editMode && activeStop === 0}
+              onChange={(v) => updateField('introRole', v)}
+            />
           </p>
         </div>
 
@@ -921,15 +1109,27 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           ref={(el) => {
             phoneTopRefs.current[1] = el;
           }}
-          className="absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity]"
+          className={`absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity] ${
+            editMode && activeStop !== 1 ? 'pointer-events-none' : ''
+          }`}
           style={{ opacity: 0 }}
         >
           <div className="inline-flex flex-col items-start">
             <span className="font-hand text-[clamp(36px,9.8vw,46px)] font-semibold text-[#FFA800] leading-[0.78] inline-block -rotate-[10deg] mb-[-5px] ml-1">
-              The
+              <HomeEditable
+                value={displayContent.workEyebrow}
+                maxLength={HOMEPAGE_FIELD_LIMITS.workEyebrow.max}
+                editMode={editMode && activeStop === 1}
+                onChange={(v) => updateField('workEyebrow', v)}
+              />
             </span>
             <span className="text-[clamp(40px,11vw,52px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-              non-boring part.
+              <HomeEditable
+                value={displayContent.workHeadline}
+                maxLength={HOMEPAGE_FIELD_LIMITS.workHeadline.max}
+                editMode={editMode && activeStop === 1}
+                onChange={(v) => updateField('workHeadline', v)}
+              />
             </span>
           </div>
         </div>
@@ -939,16 +1139,28 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           ref={(el) => {
             phoneTopRefs.current[3] = el;
           }}
-          className="absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity]"
+          className={`absolute top-0 inset-x-4 flex flex-col items-center text-center will-change-[transform,opacity] ${
+            editMode && activeStop !== 3 ? 'pointer-events-none' : ''
+          }`}
           style={{ opacity: 0 }}
         >
           <div className="mb-[-6px]">
             <span className="font-hand text-[clamp(35px,9.6vw,46px)] font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg]">
-              A little shy, but
+              <HomeEditable
+                value={displayContent.contactEyebrow}
+                maxLength={HOMEPAGE_FIELD_LIMITS.contactEyebrow.max}
+                editMode={editMode && activeStop === 3}
+                onChange={(v) => updateField('contactEyebrow', v)}
+              />
             </span>
           </div>
           <span className="text-[clamp(44px,12vw,56px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-            very friendly.
+            <HomeEditable
+              value={displayContent.contactHeadline}
+              maxLength={HOMEPAGE_FIELD_LIMITS.contactHeadline.max}
+              editMode={editMode && activeStop === 3}
+              onChange={(v) => updateField('contactHeadline', v)}
+            />
           </span>
         </div>
       </div>
@@ -995,9 +1207,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           {/* Stop 1 (Desktop Only): Cap-Locked 'The / non- [cap] boring part.' BEHIND Transparent Portrait — harmonized with Stops 0, 2, 3 */}
           <div
             aria-hidden={activeStop !== 1}
-            aria-label="The non-boring part."
-            className={`hidden lg:block absolute left-[55%] top-[calc(17.5%+9px)] -translate-x-1/2 -translate-y-1/2 z-[15] pointer-events-none select-none text-[clamp(48px,min(5.4vw,9vh),84px)] transition-[opacity,transform] duration-400 ease-out ${
-              activeStop === 1 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+            aria-label={`${displayContent.workEyebrow} ${displayContent.workHeadlineLeft}${displayContent.workHeadlineRight}`}
+            className={`hidden lg:block absolute left-[55%] top-[calc(17.5%+9px)] -translate-x-1/2 -translate-y-1/2 select-none text-[clamp(48px,min(5.4vw,9vh),84px)] transition-[opacity,transform] duration-400 ease-out ${
+              editMode && activeStop === 1
+                ? 'z-[35] pointer-events-auto opacity-100 scale-100'
+                : activeStop === 1
+                ? 'z-[15] pointer-events-none opacity-100 scale-100'
+                : 'z-[15] pointer-events-none opacity-0 scale-95'
             }`}
           >
             <div ref={stop1ParallaxRef} className="will-change-transform">
@@ -1005,10 +1221,20 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                 {/* Left of cap: Golden handwritten 'The' tucked right above bold black 'non-' */}
                 <div className="col-start-1 justify-self-end flex flex-col items-start translate-x-[0.06em]">
                   <span className="font-hand font-semibold text-[#FFA800] text-[1.02em] leading-[0.72] inline-block -rotate-[12deg] mb-[-0.18em] ml-[0.04em] relative z-[2]">
-                    The
+                    <HomeEditable
+                      value={displayContent.workEyebrow}
+                      maxLength={HOMEPAGE_FIELD_LIMITS.workEyebrow.max}
+                      editMode={editMode && activeStop === 1}
+                      onChange={(v) => updateField('workEyebrow', v)}
+                    />
                   </span>
                   <span className="font-extrabold tracking-[-0.048em] leading-[0.92] text-[#0a0a0a] whitespace-nowrap">
-                    non-
+                    <HomeEditable
+                      value={displayContent.workHeadlineLeft}
+                      maxLength={HOMEPAGE_FIELD_LIMITS.workHeadlineLeft.max}
+                      editMode={editMode && activeStop === 1}
+                      onChange={(v) => updateField('workHeadlineLeft', v)}
+                    />
                   </span>
                 </div>
 
@@ -1017,7 +1243,12 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
                 {/* Right of cap brim: bold black 'boring part.' running cleanly above the scrolling cards */}
                 <div className="col-start-3 justify-self-start -ml-[0.06em] font-extrabold tracking-[-0.048em] leading-[0.92] text-[#0a0a0a] whitespace-nowrap">
-                  boring part.
+                  <HomeEditable
+                    value={displayContent.workHeadlineRight}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.workHeadlineRight.max}
+                    editMode={editMode && activeStop === 1}
+                    onChange={(v) => updateField('workHeadlineRight', v)}
+                  />
                 </div>
               </div>
             </div>
@@ -1026,9 +1257,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           {/* Stop 2: Cap-Locked 'What backs / the brief' + Rotating Rounded Grey Star BEHIND Transparent Portrait (harmonized across phone, tablet, desktop) */}
           <div
             aria-hidden={activeStop !== 2}
-            aria-label="What backs the brief"
-            className={`absolute left-[54%] lg:left-[55%] top-[14%] sm:top-[14%] lg:top-[calc(15.5%+8px)] -translate-x-1/2 -translate-y-1/2 z-[15] pointer-events-none select-none text-[clamp(34px,10vw,44px)] sm:text-[clamp(52px,6.8vw,68px)] lg:text-[clamp(56px,min(6.4vw,10.2vh),96px)] transition-[opacity,transform] duration-500 ease-out ${
-              activeStop === 2 ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pause-subtree-anims'
+            aria-label={`${displayContent.briefWord1} ${displayContent.briefWord2} ${displayContent.briefWord3} ${displayContent.briefWord4}`}
+            className={`absolute left-[54%] lg:left-[55%] top-[14%] sm:top-[14%] lg:top-[calc(15.5%+8px)] -translate-x-1/2 -translate-y-1/2 select-none text-[clamp(34px,10vw,44px)] sm:text-[clamp(52px,6.8vw,68px)] lg:text-[clamp(56px,min(6.4vw,10.2vh),96px)] transition-[opacity,transform] duration-500 ease-out ${
+              editMode && activeStop === 2
+                ? 'z-[35] pointer-events-auto opacity-100 scale-100'
+                : activeStop === 2
+                ? 'z-[15] pointer-events-none opacity-100 scale-100'
+                : 'z-[15] pointer-events-none opacity-0 scale-95 pause-subtree-anims'
             }`}
           >
             <div ref={stop2ParallaxRef} className="will-change-transform">
@@ -1044,21 +1279,41 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
                 {/* Line 1: Bold black 'What' + Golden-amber handwritten 'backs' */}
                 <div className="relative z-[3] col-start-1 justify-self-end translate-x-[0.06em] font-extrabold tracking-[-0.048em] leading-[0.88] text-[#0a0a0a] whitespace-nowrap">
-                  What
+                  <HomeEditable
+                    value={displayContent.briefWord1}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.briefWord1.max}
+                    editMode={editMode && activeStop === 2}
+                    onChange={(v) => updateField('briefWord1', v)}
+                  />
                 </div>
                 <div className="relative z-[3] col-start-2 col-span-2 justify-self-start pl-[0.12em] leading-[0.76] whitespace-nowrap">
                   <span className="font-hand font-semibold text-[#FFA800] text-[1.24em] inline-block -rotate-[7deg] translate-y-[0.06em]">
-                    backs
+                    <HomeEditable
+                      value={displayContent.briefWord2}
+                      maxLength={HOMEPAGE_FIELD_LIMITS.briefWord2.max}
+                      editMode={editMode && activeStop === 2}
+                      onChange={(v) => updateField('briefWord2', v)}
+                    />
                   </span>
                 </div>
 
                 {/* Line 2: Bold black 'the' + cap overlap window + Bold black 'brief' */}
                 <div className="relative z-[3] col-start-1 justify-self-end pr-[0.08em] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-                  the
+                  <HomeEditable
+                    value={displayContent.briefWord3}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.briefWord3.max}
+                    editMode={editMode && activeStop === 2}
+                    onChange={(v) => updateField('briefWord3', v)}
+                  />
                 </div>
                 <div aria-hidden="true" className="col-start-2" />
                 <div className="relative z-[3] col-start-3 justify-self-start pl-[0.08em] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-                  brief
+                  <HomeEditable
+                    value={displayContent.briefWord4}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.briefWord4.max}
+                    editMode={editMode && activeStop === 2}
+                    onChange={(v) => updateField('briefWord4', v)}
+                  />
                 </div>
               </div>
             </div>
@@ -1131,91 +1386,104 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           />
         </div>
 
-        {/* Stop 0 Cute Small Honeybee Flying Near Madhukar's Shoulder */}
+        {/* Stop 0 Cute Small Honeybee Flying Near Madhukar's Shoulder (tap 5 times to unlock homepage editing) */}
         <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute left-[9%] top-[33%] sm:left-[21%] sm:top-[28%] lg:left-[21%] lg:top-[30%] z-[28] transition-all duration-400 ease-out ${
+          className={`absolute left-[9%] top-[33%] sm:left-[21%] sm:top-[28%] lg:left-[21%] lg:top-[30%] z-[28] transition-all duration-400 ease-out ${
             activeStop === 0 && !isModalOpen
-              ? 'opacity-100 scale-100'
-              : 'opacity-0 scale-75 pause-subtree-anims'
+              ? 'opacity-100 scale-100 pointer-events-auto'
+              : 'opacity-0 scale-75 pointer-events-none pause-subtree-anims'
           }`}
         >
-          <div className="bee-float-flight relative w-[38px] h-[34px] sm:w-[44px] sm:h-[40px]">
-            <svg viewBox="0 0 64 56" fill="none" className="w-full h-full overflow-visible">
-              {/* Soft dotted flight loop behind the bee */}
-              <path
-                d="M4 44 C10 49, 20 45, 22 37 C23 32, 17 31, 18 36 C19 41, 29 40, 33 31"
-                stroke="#111111"
-                strokeOpacity="0.28"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeDasharray="2.5 3.5"
-              />
-              {/* Fluttering translucent wings */}
-              <ellipse
-                cx="39"
-                cy="18"
-                rx="6.2"
-                ry="8.8"
-                transform="rotate(-18 39 18)"
-                fill="#FFFFFF"
-                fillOpacity="0.88"
-                stroke="#111111"
-                strokeWidth="1.6"
-                className="bee-wing-buzz"
-              />
-              <ellipse
-                cx="47"
-                cy="19"
-                rx="5.4"
-                ry="7.6"
-                transform="rotate(14 47 19)"
-                fill="#FFFDF5"
-                fillOpacity="0.85"
-                stroke="#111111"
-                strokeWidth="1.5"
-                className="bee-wing-buzz"
-              />
-              {/* Chubby yellow & ink honeybee body */}
-              <ellipse
-                cx="43"
-                cy="29"
-                rx="10.5"
-                ry="7.8"
-                transform="rotate(-8 43 29)"
-                fill="#FFD400"
-                stroke="#111111"
-                strokeWidth="1.8"
-              />
-              {/* Dark honeybee stripes */}
-              <path
-                d="M39.5 22.3 C38.3 26.5, 38.8 31.5, 40.8 35.8"
-                stroke="#111111"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              <path
-                d="M45 21.8 C44.2 26.4, 44.6 31.2, 46.2 35.2"
-                stroke="#111111"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              {/* Little stinger */}
-              <path
-                d="M32.6 30.2 L29 31.2 L33 28.4"
-                fill="#111111"
-              />
-              {/* Cute face dot & antennae */}
-              <circle cx="50.2" cy="27.2" r="1.35" fill="#111111" />
-              <path
-                d="M50.5 23.2 C52 19.5, 54.5 18.8, 55.6 19.6"
-                stroke="#111111"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-              <circle cx="55.8" cy="19.6" r="1.2" fill="#111111" />
-            </svg>
-          </div>
+          <button
+            type="button"
+            data-no-hue-hover
+            onClick={(e) => {
+              e.stopPropagation();
+              handleBeeTap();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label="Flapping honeybee"
+            className={`relative -m-2 p-2 bg-transparent border-0 cursor-pointer focus:outline-none touch-manipulation transition-transform duration-150 ${
+              beeBounce ? 'scale-125' : 'scale-100'
+            }`}
+          >
+            <div className="bee-float-flight relative w-[38px] h-[34px] sm:w-[44px] sm:h-[40px] pointer-events-none">
+              <svg viewBox="0 0 64 56" fill="none" className="w-full h-full overflow-visible">
+                {/* Soft dotted flight loop behind the bee */}
+                <path
+                  d="M4 44 C10 49, 20 45, 22 37 C23 32, 17 31, 18 36 C19 41, 29 40, 33 31"
+                  stroke="#111111"
+                  strokeOpacity="0.28"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeDasharray="2.5 3.5"
+                />
+                {/* Fluttering translucent wings */}
+                <ellipse
+                  cx="39"
+                  cy="18"
+                  rx="6.2"
+                  ry="8.8"
+                  transform="rotate(-18 39 18)"
+                  fill="#FFFFFF"
+                  fillOpacity="0.88"
+                  stroke="#111111"
+                  strokeWidth="1.6"
+                  className="bee-wing-buzz"
+                />
+                <ellipse
+                  cx="47"
+                  cy="19"
+                  rx="5.4"
+                  ry="7.6"
+                  transform="rotate(14 47 19)"
+                  fill="#FFFDF5"
+                  fillOpacity="0.85"
+                  stroke="#111111"
+                  strokeWidth="1.5"
+                  className="bee-wing-buzz"
+                />
+                {/* Chubby yellow & ink honeybee body */}
+                <ellipse
+                  cx="43"
+                  cy="29"
+                  rx="10.5"
+                  ry="7.8"
+                  transform="rotate(-8 43 29)"
+                  fill="#FFD400"
+                  stroke="#111111"
+                  strokeWidth="1.8"
+                />
+                {/* Dark honeybee stripes */}
+                <path
+                  d="M39.5 22.3 C38.3 26.5, 38.8 31.5, 40.8 35.8"
+                  stroke="#111111"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M45 21.8 C44.2 26.4, 44.6 31.2, 46.2 35.2"
+                  stroke="#111111"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                {/* Little stinger */}
+                <path
+                  d="M32.6 30.2 L29 31.2 L33 28.4"
+                  fill="#111111"
+                />
+                {/* Cute face dot & antennae */}
+                <circle cx="50.2" cy="27.2" r="1.35" fill="#111111" />
+                <path
+                  d="M50.5 23.2 C52 19.5, 54.5 18.8, 55.6 19.6"
+                  stroke="#111111"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="55.8" cy="19.6" r="1.2" fill="#111111" />
+              </svg>
+            </div>
+          </button>
         </div>
 
         {/* Stop 0 Small Bright Yellow Rotating Star + Rotating "Remember to Scroll" Text Ring */}
@@ -1289,7 +1557,11 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       <BehindTheCurtainsLayer visible={activeStop === 2} />
 
       {/* GPU-Composited Editorial Stops — Clean bottom actions on phone (<640px), Right-side glassmorphic overlay on tablet (640-1023px), Behind transparent portrait on desktop (lg:z-[15] < z-20) */}
-      <div className="absolute inset-0 z-40 lg:z-[15] pointer-events-none">
+      <div
+        className={`absolute inset-0 pointer-events-none ${
+          editMode ? 'z-40 lg:z-[42]' : 'z-40 lg:z-[15]'
+        }`}
+      >
         {/* STOP 0: INTRO */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
           <section
@@ -1302,33 +1574,54 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             <div className="hidden sm:block lg:-ml-[clamp(56px,7vw,108px)] mb-1 lg:mb-2">
               <div className="mb-[-9px] lg:mb-[-15px] lg:-ml-2">
                 <span className="font-hand text-[clamp(35px,5vw,46px)] lg:text-[clamp(46px,min(5vw,7.8vh),74px)] font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg]">
-                  Hi, I&apos;m
+                  <HomeEditable
+                    value={displayContent.introEyebrow}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.introEyebrow.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('introEyebrow', v)}
+                  />
                 </span>
               </div>
               <NameMorph active={!isPhoneViewport && activeStop === 0 && !isModalOpen} />
             </div>
 
             <h1 className="hidden sm:block text-[clamp(24px,3.2vw,30px)] lg:text-[clamp(29px,min(3.2vw,5vh),48px)] font-semibold tracking-[-0.03em] leading-[1.1] text-[#8f949e] lg:text-[#c7c9ce] mt-1 lg:mt-2 mb-2 lg:mb-4">
-              Creative Director
+              <HomeEditable
+                value={displayContent.introRole}
+                maxLength={HOMEPAGE_FIELD_LIMITS.introRole.max}
+                editMode={editMode}
+                onChange={(v) => updateField('introRole', v)}
+              />
             </h1>
 
             {/* Description omitted on phones (<640px) for clean framing; shown on tablet/desktop */}
             <p className="hidden sm:block text-[14.5px] lg:text-[17.5px] leading-[1.56] lg:leading-[1.6] text-[#4b5059] lg:text-[#8d929c] max-w-[35ch]">
-              I build brands, herd creative teams, and run on alarming amounts of coffee. The dark
-              circles under my eyes aren’t a filter—they’re just what happens when you care a little
-              too much about getting the details right.
+              <HomeEditable
+                value={displayContent.introDescription}
+                maxLength={HOMEPAGE_FIELD_LIMITS.introDescription.max}
+                editMode={editMode}
+                multiline
+                onChange={(v) => updateField('introDescription', v)}
+              />
             </p>
 
             <div className="flex flex-wrap items-start justify-center sm:justify-start gap-x-5 sm:gap-x-6 lg:gap-x-7 gap-y-2.5 lg:gap-y-3 mt-0 sm:mt-4 lg:mt-6">
               <div className="inline-flex flex-col items-center sm:items-start">
                 <motion.button
                   type="button"
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={onOpenAbout}
+                  whileHover={editMode ? undefined : { y: -2 }}
+                  whileTap={editMode ? undefined : { scale: 0.97 }}
+                  onClick={() => {
+                    if (!editMode) onOpenAbout();
+                  }}
                   className="btn-hue-dark inline-flex items-center gap-1.5 text-[14.5px] sm:text-[13px] lg:text-[14px] font-semibold px-5 py-3 sm:py-2.5 lg:px-6 lg:py-3 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
                 >
-                  Meet the HUE-man
+                  <HomeEditable
+                    value={displayContent.introCtaPrimary}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.introCtaPrimary.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('introCtaPrimary', v)}
+                  />
                 </motion.button>
                 <div className="font-hand text-[18px] sm:text-[19px] lg:text-[21px] font-bold text-[#111111] inline-flex items-center gap-1 mt-1.5 sm:mt-1 lg:mt-1.5 ml-1 -rotate-2">
                   <svg width="20" height="18" viewBox="0 0 24 22" fill="none" aria-hidden="true">
@@ -1346,14 +1639,22 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                       strokeLinejoin="round"
                     />
                   </svg>
-                  <span>click here to know more</span>
+                  <HomeEditable
+                    value={displayContent.introCtaNote}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.introCtaNote.max}
+                    editMode={editMode}
+                    placeholder="note"
+                    onChange={(v) => updateField('introCtaNote', v)}
+                  />
                 </div>
               </div>
 
               <button
                 type="button"
                 data-no-hue-hover
-                onClick={() => onJumpToStop(1)}
+                onClick={() => {
+                  if (!editMode) onJumpToStop(1);
+                }}
                 title="Scroll down to see work"
                 className="inline-flex items-center gap-1.5 font-hand text-[20px] lg:text-[22px] font-bold text-[#5f646d] hover:text-[#111111] px-2.5 py-1.5 sm:py-1 rounded-full transition-colors cursor-pointer mt-1 sm:mt-0.5 lg:mt-1"
               >
@@ -1379,7 +1680,12 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span>let&apos;s see some work</span>
+                <HomeEditable
+                  value={displayContent.introCtaSecondary}
+                  maxLength={HOMEPAGE_FIELD_LIMITS.introCtaSecondary.max}
+                  editMode={editMode}
+                  onChange={(v) => updateField('introCtaSecondary', v)}
+                />
               </button>
             </div>
           </section>
@@ -1397,10 +1703,20 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             <div className="hidden sm:block lg:hidden mb-3.5">
               <div className="inline-flex flex-col items-start">
                 <span className="font-hand text-[clamp(32px,4.6vw,42px)] font-semibold text-[#FFA800] leading-[0.76] inline-block -rotate-[10deg] mb-[-6px] ml-0.5">
-                  The
+                  <HomeEditable
+                    value={displayContent.workEyebrow}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.workEyebrow.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('workEyebrow', v)}
+                  />
                 </span>
                 <h2 className="text-[clamp(38px,5.6vw,52px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-                  non-boring part.
+                  <HomeEditable
+                    value={displayContent.workHeadline}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.workHeadline.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('workHeadline', v)}
+                  />
                 </h2>
               </div>
             </div>
@@ -1456,12 +1772,21 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             <div className="mt-1 lg:mt-2 flex justify-center sm:justify-start">
               <motion.button
                 type="button"
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.97 }}
-                onClick={onOpenAllWork}
+                whileHover={editMode ? undefined : { y: -2 }}
+                whileTap={editMode ? undefined : { scale: 0.97 }}
+                onClick={() => {
+                  if (!editMode) onOpenAllWork();
+                }}
                 className="btn-hue-dark group inline-flex items-center gap-2 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] px-6 py-2.5 sm:py-2.5 lg:px-7 lg:py-3 text-[14px] font-semibold cursor-pointer whitespace-nowrap"
               >
-                <span className="relative z-10">See All Work</span>
+                <span className="relative z-10">
+                  <HomeEditable
+                    value={displayContent.workCta}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.workCta.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('workCta', v)}
+                  />
+                </span>
                 <span className="relative z-10 transition-transform duration-200 group-hover:translate-x-1">
                   →
                 </span>
@@ -1491,43 +1816,71 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             <div className="hidden sm:block lg:-ml-[clamp(36px,4.5vw,68px)] mb-3.5 lg:mb-6">
               <div className="mb-[-8px] lg:mb-[-17px]">
                 <span className="font-hand text-[clamp(35px,5vw,46px)] lg:text-[clamp(52px,min(5.8vw,9vh),86px)] font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg]">
-                  A little shy, but
+                  <HomeEditable
+                    value={displayContent.contactEyebrow}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.contactEyebrow.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('contactEyebrow', v)}
+                  />
                 </span>
               </div>
               <h2 className="text-[clamp(46px,6.4vw,60px)] lg:text-[clamp(70px,min(7.8vw,12.2vh),118px)] font-extrabold tracking-[-0.048em] leading-[0.91] text-[#0a0a0a] whitespace-nowrap">
-                very friendly.
+                <HomeEditable
+                  value={displayContent.contactHeadline}
+                  maxLength={HOMEPAGE_FIELD_LIMITS.contactHeadline.max}
+                  editMode={editMode}
+                  onChange={(v) => updateField('contactHeadline', v)}
+                />
               </h2>
             </div>
 
             {/* Short one-liner on phones, full playful copy on tablets/desktop */}
             <p className="sm:hidden text-[15px] leading-[1.45] text-[#6d727c] text-center">
-              Got a brief or a pitch? Let’s talk.
+              <HomeEditable
+                value={displayContent.contactPhoneTagline}
+                maxLength={HOMEPAGE_FIELD_LIMITS.contactPhoneTagline.max}
+                editMode={editMode}
+                multiline
+                onChange={(v) => updateField('contactPhoneTagline', v)}
+              />
             </p>
             <p className="hidden sm:block text-[14.5px] lg:text-[17.5px] leading-[1.58] lg:leading-[1.6] text-[#4b5059] lg:text-[#8d929c] max-w-[36ch]">
-              Got a messy brief, a half-baked pitch deck, or just strong opinions about kerning?
-              Let’s talk.
+              <HomeEditable
+                value={displayContent.contactDescription}
+                maxLength={HOMEPAGE_FIELD_LIMITS.contactDescription.max}
+                editMode={editMode}
+                multiline
+                onChange={(v) => updateField('contactDescription', v)}
+              />
             </p>
 
             <div className="flex flex-col items-center sm:items-start gap-2.5 lg:gap-3 mt-3.5 sm:mt-4 lg:mt-6">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 lg:gap-3">
                 <motion.button
                   type="button"
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={onOpenContact}
+                  whileHover={editMode ? undefined : { y: -2 }}
+                  whileTap={editMode ? undefined : { scale: 0.97 }}
+                  onClick={() => {
+                    if (!editMode) onOpenContact();
+                  }}
                   className="btn-hue-dark inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4.5 sm:px-5 py-2.5 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
                 >
-                  Get in Touch →
+                  <HomeEditable
+                    value={displayContent.contactCtaPrimary}
+                    maxLength={HOMEPAGE_FIELD_LIMITS.contactCtaPrimary.max}
+                    editMode={editMode}
+                    onChange={(v) => updateField('contactCtaPrimary', v)}
+                  />
                 </motion.button>
 
                 <motion.button
                   type="button"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.97 }}
+                  whileHover={editMode ? undefined : { y: -1 }}
+                  whileTap={editMode ? undefined : { scale: 0.97 }}
                   onClick={handleCopyEmail}
                   className="btn-hue-outline inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4 py-2.5 rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
                 >
-                  {copiedEmail ? (
+                  {copiedEmail && !editMode ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#4A0E78]" />
                       <span>Copied!</span>
@@ -1535,7 +1888,12 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy Email</span>
+                      <HomeEditable
+                        value={displayContent.contactCtaCopy}
+                        maxLength={HOMEPAGE_FIELD_LIMITS.contactCtaCopy.max}
+                        editMode={editMode}
+                        onChange={(v) => updateField('contactCtaCopy', v)}
+                      />
                     </>
                   )}
                 </motion.button>
@@ -1543,15 +1901,44 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onJumpToStop(0)}
+                onClick={() => {
+                  if (!editMode) onJumpToStop(0);
+                }}
                 className="btn-hue-outline inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4 py-2.5 rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
               >
-                ↺ Back to Start
+                <HomeEditable
+                  value={displayContent.contactCtaBack}
+                  maxLength={HOMEPAGE_FIELD_LIMITS.contactCtaBack.max}
+                  editMode={editMode}
+                  onChange={(v) => updateField('contactCtaBack', v)}
+                />
               </button>
             </div>
           </section>
         </div>
       </div>
+
+      {/* Secret 5-Tap Honeybee Homepage Edit Toolbar */}
+      {editMode && !isModalOpen && (
+        <HomepageEditToolbar
+          activeStop={activeStop}
+          user={authUser}
+          isAdmin={isHomepageAdmin}
+          adminChecking={adminChecking}
+          isDirty={isDirty}
+          saving={savingHome}
+          feedback={editFeedback}
+          contactEmail={draftContent.contactEmail}
+          onChangeContactEmail={(email) => updateField('contactEmail', email)}
+          onJumpToStop={onJumpToStop}
+          onSave={handleSaveLive}
+          onDiscard={handleDiscardEdits}
+          onReset={handleResetLive}
+          onSignIn={handleSignInClick}
+          onSignOut={handleSignOutClick}
+          onExit={() => setEditMode(false)}
+        />
+      )}
     </main>
   );
 };

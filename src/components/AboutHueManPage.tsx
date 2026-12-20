@@ -1,15 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AboutPageContent,
+  fetchAboutPageContent,
   loadAboutPageContent,
   resetAboutPageContent,
+  resetAboutPageContentInFirestore,
+  sanitizeAboutContent,
   saveAboutPageContent,
+  saveAboutPageContentToFirestore,
 } from '../utils/aboutPageContent';
 import { ABOUT_LOGO_ROW_1, ABOUT_LOGO_ROW_2, AboutBrandLogo } from '../data/aboutLogos';
 
 interface AboutHueManPageProps {
   onBackHome: () => void;
   onOpenWork?: () => void;
+  authUser?: User | null;
+  isAdmin?: boolean;
+  adminChecking?: boolean;
+  onSignInGoogle?: () => Promise<void>;
+  onSignOutGoogle?: () => Promise<void>;
 }
 
 const MINI_CARD_ICONS: React.ReactNode[] = [
@@ -205,8 +215,19 @@ const EditableField: React.FC<EditableFieldProps> = ({
   );
 };
 
-export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, onOpenWork }) => {
+export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({
+  onBackHome,
+  onOpenWork,
+  authUser = null,
+  isAdmin = false,
+  adminChecking = false,
+  onSignInGoogle,
+  onSignOutGoogle,
+}) => {
   const [content, setContent] = useState<AboutPageContent>(() => loadAboutPageContent());
+  const [publishedContent, setPublishedContent] = useState<AboutPageContent>(() =>
+    loadAboutPageContent()
+  );
   const contentRef = useRef<AboutPageContent>(content);
   useEffect(() => {
     contentRef.current = content;
@@ -215,8 +236,28 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, on
   // Secret Edit Mode unlocked via 4–5 clicks/taps on top-left corner yellow 4-pointed star
   const [editMode, setEditMode] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savingLive, setSavingLive] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const starClicksRef = useRef<number[]>([]);
   const savedTimerRef = useRef<number | null>(null);
+
+  const isDirty = JSON.stringify(content) !== JSON.stringify(publishedContent);
+
+  useEffect(() => {
+    let active = true;
+    fetchAboutPageContent()
+      .then((remote) => {
+        if (!active) return;
+        setPublishedContent(remote);
+        setContent(remote);
+      })
+      .catch((err) => {
+        console.error('Failed to fetch About page content:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [copiedField, setCopiedField] = useState<'email' | 'phone' | null>(null);
@@ -264,7 +305,7 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, on
         saveAboutPageContent(next);
         return next;
       });
-      flashNotice('Saved permanently');
+      flashNotice('Unsaved draft — hit Save Live');
     },
     [flashNotice]
   );
@@ -279,7 +320,8 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, on
         starClicksRef.current = [];
         setEditMode((prev) => {
           const next = !prev;
-          flashNotice(next ? 'Edit mode unlocked' : 'Edits locked & saved');
+          setConfirmReset(false);
+          flashNotice(next ? 'Edit mode unlocked' : 'Edit mode closed');
           return next;
         });
       }
@@ -287,11 +329,59 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, on
     [flashNotice]
   );
 
-  const handleResetEdits = useCallback(() => {
-    const fresh = resetAboutPageContent();
-    setContent(fresh);
-    flashNotice('Restored default copy');
-  }, [flashNotice]);
+  const handleSaveLive = useCallback(async () => {
+    if (!authUser) {
+      flashNotice('Sign in with Google to save live');
+      return;
+    }
+    const { error } = sanitizeAboutContent(contentRef.current);
+    if (error) {
+      flashNotice(error);
+      return;
+    }
+    setSavingLive(true);
+    try {
+      const saved = await saveAboutPageContentToFirestore(contentRef.current, authUser.uid);
+      setPublishedContent(saved);
+      setContent(saved);
+      flashNotice('Saved permanently for all visitors');
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('Missing or insufficient permissions')
+          ? 'Only the site owner can publish live changes'
+          : 'Could not save live right now';
+      flashNotice(msg);
+    } finally {
+      setSavingLive(false);
+    }
+  }, [authUser, flashNotice]);
+
+  const handleDiscardEdits = useCallback(() => {
+    setContent(publishedContent);
+    saveAboutPageContent(publishedContent);
+    flashNotice('Unsaved edits discarded');
+  }, [publishedContent, flashNotice]);
+
+  const handleResetEdits = useCallback(async () => {
+    setConfirmReset(false);
+    if (authUser && isAdmin) {
+      setSavingLive(true);
+      try {
+        const fresh = await resetAboutPageContentInFirestore();
+        setPublishedContent(fresh);
+        setContent(fresh);
+        flashNotice('Restored default copy for everyone');
+      } catch {
+        flashNotice('Could not reset live content');
+      } finally {
+        setSavingLive(false);
+      }
+    } else {
+      const fresh = resetAboutPageContent();
+      setContent(fresh);
+      flashNotice('Restored default copy locally');
+    }
+  }, [authUser, isAdmin, flashNotice]);
 
   // Helper: copy contact detail
   const handleCopy = (field: 'email' | 'phone', val: string) => {
@@ -2668,27 +2758,113 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({ onBackHome, on
           SECRET EDIT MODE FLOATING BAR (ONLY SHOWN WHEN UNLOCKED)
       ============================================================ */}
       {editMode && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[110] flex items-center gap-2 sm:gap-3 px-3.5 sm:px-4 py-2 rounded-full bg-[#0B0B0F]/95 text-white border border-[#FACC15]/55 shadow-[0_14px_38px_rgba(11,11,15,0.42)] backdrop-blur-md max-w-[95vw]">
+        <div
+          data-edit-toolbar="true"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[110] flex flex-wrap items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-[#0B0B0F]/95 text-white border border-[#FACC15]/55 shadow-[0_14px_38px_rgba(11,11,15,0.42)] backdrop-blur-md max-w-[95vw]"
+        >
           <span className="w-2 h-2 rounded-full bg-[#FACC15] shrink-0" />
-          <span className="text-[11.5px] sm:text-[12.5px] font-semibold truncate">
-            {savedNotice || 'Edit mode · Click any text to edit'}
+          <span className="text-[11.5px] sm:text-[12px] font-semibold truncate max-w-[230px]">
+            {savedNotice ||
+              (!authUser
+                ? 'Preview mode · Sign in to save live'
+                : adminChecking
+                ? 'Checking access…'
+                : !isAdmin
+                ? `Signed in as ${authUser.email}`
+                : isDirty
+                ? 'Unsaved changes · Hit Save Live'
+                : 'Edit mode · Click any text')}
           </span>
-          <button
-            type="button"
-            data-no-hue-hover
-            onClick={handleResetEdits}
-            className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white transition-colors cursor-pointer shrink-0"
-          >
-            Reset
-          </button>
+
+          {!authUser ? (
+            <button
+              type="button"
+              data-no-hue-hover
+              onClick={() => onSignInGoogle?.().catch(() => flashNotice('Sign-in cancelled'))}
+              className="text-[11px] font-extrabold px-3 py-1 rounded-full bg-[#FACC15] hover:bg-[#FDE047] text-[#0B0B0F] transition-colors cursor-pointer shrink-0"
+            >
+              Sign in with Google
+            </button>
+          ) : !adminChecking && !isAdmin ? (
+            <button
+              type="button"
+              data-no-hue-hover
+              onClick={() => onSignOutGoogle?.().catch(() => {})}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/14 hover:bg-white/24 text-white transition-colors cursor-pointer shrink-0"
+            >
+              Switch account
+            </button>
+          ) : !adminChecking ? (
+            <>
+              <button
+                type="button"
+                data-no-hue-hover
+                disabled={savingLive || !isDirty}
+                onClick={handleSaveLive}
+                className="text-[11px] font-extrabold px-3 py-1 rounded-full bg-[#FACC15] hover:bg-[#FDE047] disabled:opacity-45 disabled:cursor-not-allowed text-[#0B0B0F] transition-colors cursor-pointer shrink-0"
+              >
+                {savingLive ? 'Saving…' : 'Save Live'}
+              </button>
+              {isDirty && (
+                <button
+                  type="button"
+                  data-no-hue-hover
+                  disabled={savingLive}
+                  onClick={handleDiscardEdits}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white transition-colors cursor-pointer shrink-0"
+                >
+                  Discard
+                </button>
+              )}
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  data-no-hue-hover
+                  disabled={savingLive}
+                  onClick={() => setConfirmReset(true)}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/22 text-white transition-colors cursor-pointer shrink-0"
+                >
+                  Reset
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    onClick={handleResetEdits}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-red-500 hover:bg-red-600 text-white cursor-pointer shrink-0"
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    data-no-hue-hover
+                    onClick={() => setConfirmReset(false)}
+                    className="text-[11px] font-bold px-2 py-1 rounded-full bg-white/12 text-white/80 cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                data-no-hue-hover
+                onClick={() => onSignOutGoogle?.().catch(() => {})}
+                className="text-[11px] font-medium px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer shrink-0"
+              >
+                Sign out
+              </button>
+            </>
+          ) : null}
+
           <button
             type="button"
             data-no-hue-hover
             onClick={() => {
               setEditMode(false);
-              flashNotice('Edits saved');
+              setConfirmReset(false);
             }}
-            className="text-[11px] font-extrabold px-3 py-1 rounded-full bg-[#FACC15] hover:bg-[#FDE047] text-[#0B0B0F] transition-colors cursor-pointer shrink-0"
+            className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer shrink-0"
           >
             Done
           </button>
