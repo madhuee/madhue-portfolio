@@ -11,6 +11,7 @@ import {
   saveAboutPageContentToFirestore,
 } from '../utils/aboutPageContent';
 import { ABOUT_LOGO_ROW_1, ABOUT_LOGO_ROW_2, AboutBrandLogo } from '../data/aboutLogos';
+import { isVerticalLayoutViewport } from '../utils/viewport';
 
 interface AboutHueManPageProps {
   onBackHome: () => void;
@@ -506,7 +507,7 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({
       const cards = cardRefs.current.filter((c): c is HTMLDivElement => Boolean(c));
       if (cards.length > 0) {
         const vw = window.innerWidth;
-        const isMobile = vw < 640;
+        const isMobile = isVerticalLayoutViewport(vw, window.innerHeight);
         const spacing = isMobile
           ? Math.max(96, (vw + 180) / cards.length)
           : Math.max(124, (vw + 260) / cards.length);
@@ -1226,15 +1227,25 @@ export const AboutHueManPage: React.FC<AboutHueManPageProps> = ({
     };
   }, []);
 
-  // Keyboard Escape closes modal
+  // Keyboard Escape and Backspace close modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && modalOpen) {
         setModalOpen(false);
       }
     };
+    const onBeforeBack = (e: Event) => {
+      if (modalOpen) {
+        e.preventDefault();
+        setModalOpen(false);
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('hue:before-back', onBeforeBack);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('hue:before-back', onBeforeBack);
+    };
   }, [modalOpen]);
 
   const activeStop = content.journeyStops[activeStopIdx] || content.journeyStops[0];

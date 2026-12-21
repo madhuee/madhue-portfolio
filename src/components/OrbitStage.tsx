@@ -15,6 +15,10 @@ import {
   HomepageContent,
   sanitizeHomepageContent,
 } from '../utils/homepageContent';
+import {
+  isPortraitTabletViewport,
+  isVerticalLayoutViewport,
+} from '../utils/viewport';
 
 interface OrbitStageProps {
   activeStop: number;
@@ -361,8 +365,15 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   const startLoopRef = useRef<() => void>(() => {});
 
   const [copiedEmail, setCopiedEmail] = useState(false);
-  const [isPhoneViewport, setIsPhoneViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  const [isVerticalViewport, setIsVerticalViewport] = useState(() =>
+    typeof window !== 'undefined'
+      ? isVerticalLayoutViewport(window.innerWidth, window.innerHeight)
+      : false
+  );
+  const [isPortraitTablet, setIsPortraitTablet] = useState(() =>
+    typeof window !== 'undefined'
+      ? isPortraitTabletViewport(window.innerWidth, window.innerHeight)
+      : false
   );
 
   // Secret 5-tap flapping honeybee edit mode state
@@ -630,28 +641,32 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
     const applyVisuals = (deg: number) => {
       const norm = ((deg % 360) + 360) % 360;
-      const isPhone = vw < 640; // Matches Tailwind `sm:`
-      const isTablet = vw >= 640 && vw < 1024; // Matches Tailwind `sm:`..`lg:`
-      const isStacked = vw < 1024;
+      const isVertical = isVerticalLayoutViewport(vw, vh);
+      const isTabPortrait = isPortraitTabletViewport(vw, vh);
       const cam = sampleCamera(norm);
 
-      const effScale = isPhone
-        ? cam.phoneScale
-        : isTablet
-        ? cam.tabletScale
+      // Phones & portrait tablets share the vertical centered layout system;
+      // landscape tablets & desktops share the horizontal desktop layout system.
+      const isCompactLandscape = !isVertical && vw < 1260;
+
+      const effScale = isVertical
+        ? isTabPortrait
+          ? cam.phoneScale * 0.94
+          : cam.phoneScale
+        : isCompactLandscape
+        ? cam.scale * (vw < 1100 ? 0.86 : 0.9)
         : cam.scale;
 
-      // Diagonal composition on vertical tablets: large character sits on the left while glass card overlays on the right
-      const effShiftX = isPhone
+      const effShiftX = isVertical
         ? 0
-        : isTablet
-        ? Math.max(-220, vw * cam.tabletShiftXRatio)
+        : isCompactLandscape
+        ? -Math.min(290, vw * (vw < 1100 ? 0.23 : 0.22))
         : Math.max(-290, vw * cam.shiftXRatio);
 
-      const effShiftY = isPhone
-        ? vh * cam.phoneShiftYRatio
-        : isTablet
-        ? vh * cam.tabletShiftYRatio
+      const effShiftY = isVertical
+        ? isTabPortrait
+          ? vh * (cam.phoneShiftYRatio * 0.55)
+          : vh * cam.phoneShiftYRatio
         : vh * cam.shiftYRatio;
 
       // Pure opacity cross-fade on pre-decoded GPU textures (never toggle zIndex or visibility mid-fade)
@@ -708,7 +723,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         floorRingRef.current.style.transform = `rotate(${(-deg).toFixed(2)}deg)`;
       }
 
-      // Subtle parallax glide for Stop 1 'The non-boring part.' behind Madhukar's cap (desktop)
+      // Subtle parallax glide for Stop 1 'The non-boring part.' behind Madhukar's cap (landscape/desktop)
       if (stop1ParallaxRef.current) {
         const diff90 = signedAngleDiff(90, norm);
         const px1 = Math.max(-42, Math.min(42, diff90 * 0.75));
@@ -718,17 +733,16 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       // Subtle parallax glide for Stop 2 'What backs / the brief' behind Madhukar's cap
       if (stop2ParallaxRef.current) {
         const diff180 = signedAngleDiff(180, norm);
-        const px2 = Math.max(-42, Math.min(42, diff180 * (isStacked ? 0.42 : 0.75)));
+        const px2 = Math.max(-42, Math.min(42, diff180 * (isVertical ? 0.42 : 0.75)));
         stop2ParallaxRef.current.style.transform = `translate3d(${px2.toFixed(1)}px, 0px, 0)`;
       }
 
       // GPU-composited orbiting editorial stops (0, 90, 270)
-      const orbitRadiusX = isPhone ? vw * 0.85 : isTablet ? vw * 0.78 : Math.min(520, vw * 0.36);
-      // Tablet places glassmorphic card on the right overlapping part of the large left character
-      const restOffsetX = isPhone
+      const orbitRadiusX = isVertical ? vw * 0.85 : Math.min(520, vw * 0.36);
+      const restOffsetX = isVertical
         ? 0
-        : isTablet
-        ? Math.min(148, vw * 0.16)
+        : isCompactLandscape
+        ? Math.max(210, Math.min(265, vw * 0.215))
         : Math.max(158, Math.min(230, vw * 0.16));
       const stopAngles = [0, 90, 180, 270];
 
@@ -760,14 +774,24 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         const scale = 0.86 + 0.14 * Math.max(0, Math.cos(rad));
         const opacity = Math.pow(Math.max(0, 1 - absDiff / 44), 1.35);
 
-        const fallbackPhoneH = idx === 1 ? 256 : idx === 3 ? 236 : 192;
-        const phoneBottomMargin = Math.max(14, Math.round(vh * 0.022));
-        const elHeight = isPhone ? el?.offsetHeight || fallbackPhoneH : 0;
+        const fallbackVerticalH = isTabPortrait
+          ? idx === 1
+            ? 330
+            : idx === 3
+            ? 275
+            : 235
+          : idx === 1
+          ? 256
+          : idx === 3
+          ? 236
+          : 192;
+        const verticalBottomMargin = isTabPortrait
+          ? Math.max(24, Math.round(vh * 0.032))
+          : Math.max(14, Math.round(vh * 0.022));
+        const elHeight = isVertical ? el?.offsetHeight || fallbackVerticalH : 0;
 
-        const restY = isPhone
-          ? Math.round(Math.max(vh * 0.16, vh * 0.5 - phoneBottomMargin - elHeight * 0.5))
-          : isTablet
-          ? Math.round(vh * 0.165)
+        const restY = isVertical
+          ? Math.round(Math.max(vh * 0.16, vh * 0.5 - verticalBottomMargin - elHeight * 0.5))
           : idx === 1
           ? Math.round(vh * 0.08)
           : Math.round(vh * 0.015);
@@ -785,8 +809,8 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           )})`;
         }
 
-        // Phone-only top display headings (all 4 stops keep headings consistently on top near portrait)
-        if (phoneTopEl && isPhone) {
+        // Top display headings for phones & portrait tablets (all stops keep headings consistently on top)
+        if (phoneTopEl && isVertical) {
           phoneTopEl.style.visibility = 'visible';
           const topX = Math.sin(rad) * (vw * 0.55);
           phoneTopEl.style.opacity = opacity.toFixed(3);
@@ -843,21 +867,24 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
     const onResize = () => {
       vw = window.innerWidth;
       vh = window.innerHeight;
-      setIsPhoneViewport(vw < 640);
+      setIsVerticalViewport(isVerticalLayoutViewport(vw, vh));
+      setIsPortraitTablet(isPortraitTabletViewport(vw, vh));
       applyVisuals(smoothAngleRef.current);
     };
 
     let disposed = false;
 
-    // Initial paint + re-measure once webfonts finish loading so phone bottom boxes align tightly
+    // Initial paint + re-measure once webfonts finish loading so vertical bottom boxes align tightly
     applyVisuals(smoothAngleRef.current);
     document.fonts?.ready?.then(() => {
       if (!disposed) applyVisuals(smoothAngleRef.current);
     });
     window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
 
     return () => {
       disposed = true;
+      window.removeEventListener('orientationchange', onResize);
       if (rafIdRef.current) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = 0;
@@ -865,6 +892,14 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       window.removeEventListener('resize', onResize);
     };
   }, []);
+
+  // Re-measure vertical card heights cleanly after switching between portrait and landscape layouts
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isVerticalViewport, isPortraitTablet]);
 
   useEffect(() => {
     targetAngleRef.current = frameIndex * 45;
@@ -1023,7 +1058,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             <svg
               ref={floorRingRef}
               viewBox="0 0 860 860"
-              className="w-[min(460px,96vw)] sm:w-[min(760px,96vw)] lg:w-[min(860px,94vw)] aspect-square will-change-transform"
+              className={`aspect-square will-change-transform ${
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'w-[min(680px,90vw)]'
+                    : 'w-[min(460px,96vw)]'
+                  : 'w-[min(860px,94vw)]'
+              }`}
               style={{ transform: 'rotate(0deg)' }}
               fill="none"
             >
@@ -1065,13 +1106,15 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         </div>
       </div>
 
-      {/* Phone-Only Unified Top Display Headings (All 4 stops keep headings on top near portrait, clear of top-right nav) */}
+      {/* Vertical Layout Unified Top Display Headings (Phones & Portrait Tablets keep headings on top near portrait) */}
       <div
-        className={`sm:hidden fixed inset-x-0 top-[max(72px,8.8vh)] flex justify-center ${
+        className={`${isVerticalViewport ? 'flex' : 'hidden'} fixed inset-x-0 ${
+          isPortraitTablet ? 'top-[max(86px,8.2vh)]' : 'top-[max(72px,8.8vh)]'
+        } justify-center ${
           editMode ? 'z-[45] pointer-events-auto' : 'z-[15] pointer-events-none'
         }`}
       >
-        {/* Phone Stop 0 Top Heading */}
+        {/* Vertical Stop 0 Top Heading */}
         <div
           ref={(el) => {
             phoneTopRefs.current[0] = el;
@@ -1080,8 +1123,14 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             editMode && activeStop !== 0 ? 'pointer-events-none' : ''
           }`}
         >
-          <div className="mb-[-6px] -ml-14">
-            <span className="font-hand text-[clamp(36px,9.8vw,46px)] font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg]">
+          <div className={isPortraitTablet ? 'mb-[-8px] -ml-20' : 'mb-[-6px] -ml-14'}>
+            <span
+              className={`font-hand font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg] ${
+                isPortraitTablet
+                  ? 'text-[clamp(44px,6vw,58px)]'
+                  : 'text-[clamp(36px,9.8vw,46px)]'
+              }`}
+            >
               <HomeEditable
                 value={displayContent.introEyebrow}
                 maxLength={HOMEPAGE_FIELD_LIMITS.introEyebrow.max}
@@ -1091,10 +1140,20 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             </span>
           </div>
           <NameMorph
-            active={isPhoneViewport && activeStop === 0 && !isModalOpen}
-            sizeClass="text-[clamp(44px,12vw,56px)]"
+            active={isVerticalViewport && activeStop === 0 && !isModalOpen}
+            sizeClass={
+              isPortraitTablet
+                ? 'text-[clamp(58px,7.6vw,78px)]'
+                : 'text-[clamp(44px,12vw,56px)]'
+            }
           />
-          <p className="text-[clamp(20px,5.5vw,25px)] font-semibold tracking-[-0.03em] leading-[1.15] text-[#c7c9ce] mt-1">
+          <p
+            className={`font-semibold tracking-[-0.03em] leading-[1.15] text-[#c7c9ce] mt-1 ${
+              isPortraitTablet
+                ? 'text-[clamp(25px,3.3vw,32px)]'
+                : 'text-[clamp(20px,5.5vw,25px)]'
+            }`}
+          >
             <HomeEditable
               value={displayContent.introRole}
               maxLength={HOMEPAGE_FIELD_LIMITS.introRole.max}
@@ -1104,7 +1163,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           </p>
         </div>
 
-        {/* Phone Stop 1 Top Heading */}
+        {/* Vertical Stop 1 Top Heading */}
         <div
           ref={(el) => {
             phoneTopRefs.current[1] = el;
@@ -1115,7 +1174,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           style={{ opacity: 0 }}
         >
           <div className="inline-flex flex-col items-start">
-            <span className="font-hand text-[clamp(36px,9.8vw,46px)] font-semibold text-[#FFA800] leading-[0.78] inline-block -rotate-[10deg] mb-[-5px] ml-1">
+            <span
+              className={`font-hand font-semibold text-[#FFA800] leading-[0.78] inline-block -rotate-[10deg] ml-1 ${
+                isPortraitTablet
+                  ? 'text-[clamp(44px,6vw,58px)] mb-[-7px]'
+                  : 'text-[clamp(36px,9.8vw,46px)] mb-[-5px]'
+              }`}
+            >
               <HomeEditable
                 value={displayContent.workEyebrow}
                 maxLength={HOMEPAGE_FIELD_LIMITS.workEyebrow.max}
@@ -1123,7 +1188,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                 onChange={(v) => updateField('workEyebrow', v)}
               />
             </span>
-            <span className="text-[clamp(40px,11vw,52px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
+            <span
+              className={`font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap ${
+                isPortraitTablet
+                  ? 'text-[clamp(52px,7vw,70px)]'
+                  : 'text-[clamp(40px,11vw,52px)]'
+              }`}
+            >
               <HomeEditable
                 value={displayContent.workHeadline}
                 maxLength={HOMEPAGE_FIELD_LIMITS.workHeadline.max}
@@ -1134,7 +1205,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           </div>
         </div>
 
-        {/* Phone Stop 3 Top Heading */}
+        {/* Vertical Stop 3 Top Heading */}
         <div
           ref={(el) => {
             phoneTopRefs.current[3] = el;
@@ -1144,8 +1215,14 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           }`}
           style={{ opacity: 0 }}
         >
-          <div className="mb-[-6px]">
-            <span className="font-hand text-[clamp(35px,9.6vw,46px)] font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg]">
+          <div className={isPortraitTablet ? 'mb-[-8px]' : 'mb-[-6px]'}>
+            <span
+              className={`font-hand font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg] ${
+                isPortraitTablet
+                  ? 'text-[clamp(42px,5.8vw,56px)]'
+                  : 'text-[clamp(35px,9.6vw,46px)]'
+              }`}
+            >
               <HomeEditable
                 value={displayContent.contactEyebrow}
                 maxLength={HOMEPAGE_FIELD_LIMITS.contactEyebrow.max}
@@ -1154,7 +1231,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               />
             </span>
           </div>
-          <span className="text-[clamp(44px,12vw,56px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
+          <span
+            className={`font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap ${
+              isPortraitTablet
+                ? 'text-[clamp(56px,7.6vw,78px)]'
+                : 'text-[clamp(44px,12vw,56px)]'
+            }`}
+          >
             <HomeEditable
               value={displayContent.contactHeadline}
               maxLength={HOMEPAGE_FIELD_LIMITS.contactHeadline.max}
@@ -1168,7 +1251,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       {/* Synced Behind-Everything Rotating Rounded Light-Grey Starburst (z-[11] < text z-[15] < portrait z-20) */}
       <div
         aria-hidden="true"
-        className="absolute left-1/2 top-[48%] sm:top-[44%] lg:top-[52%] -translate-x-1/2 -translate-y-1/2 w-[min(370px,88vw,54vh)] sm:w-[min(680px,82vw,68vh)] lg:w-[min(68vh,660px)] aspect-[3/4] z-[11] pointer-events-none"
+        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 aspect-[3/4] z-[11] pointer-events-none ${
+          isVerticalViewport
+            ? isPortraitTablet
+              ? 'top-[47%] w-[min(500px,68vw,48vh)]'
+              : 'top-[48%] w-[min(370px,88vw,54vh)]'
+            : 'top-[52%] w-[min(68vh,660px)]'
+        }`}
       >
         <div
           ref={starRigRef}
@@ -1176,9 +1265,9 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
         >
           <svg
             viewBox="0 0 300 300"
-            className={`star-spin-slow absolute -right-[14%] lg:-right-[17%] top-[14%] w-[72%] lg:w-[75%] aspect-square pointer-events-none transition-opacity duration-400 ${
-              activeStop === 2 ? 'opacity-0 pause-subtree-anims' : 'opacity-100'
-            }`}
+            className={`star-spin-slow absolute top-[14%] aspect-square pointer-events-none transition-opacity duration-400 ${
+              isVerticalViewport ? '-right-[14%] w-[72%]' : '-right-[17%] w-[75%]'
+            } ${activeStop === 2 ? 'opacity-0 pause-subtree-anims' : 'opacity-100'}`}
           >
             <path fill="#EFEFEF" d={ROUNDED_STARBURST_PATH} />
           </svg>
@@ -1186,7 +1275,15 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       </div>
 
       {/* Full-Frame High-Res 360° Subject Camera Rig (static centering wrapper + GPU-only inner transform) */}
-      <div className="absolute left-1/2 top-[48%] sm:top-[44%] lg:top-[52%] -translate-x-1/2 -translate-y-1/2 w-[min(370px,88vw,54vh)] sm:w-[min(680px,82vw,68vh)] lg:w-[min(68vh,660px)] aspect-[3/4] z-20 pointer-events-none">
+      <div
+        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 aspect-[3/4] z-20 pointer-events-none ${
+          isVerticalViewport
+            ? isPortraitTablet
+              ? 'top-[47%] w-[min(500px,68vw,48vh)]'
+              : 'top-[48%] w-[min(370px,88vw,54vh)]'
+            : 'top-[52%] w-[min(68vh,660px)]'
+        }`}
+      >
         <div
           ref={subjectRigRef}
           className="relative w-full h-full pointer-events-none select-none will-change-transform [contain:layout_style]"
@@ -1204,11 +1301,11 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             className="absolute left-[18%] right-[28%] top-[16%] bottom-[12%] z-[25] pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
           />
 
-          {/* Stop 1 (Desktop Only): Cap-Locked 'The / non- [cap] boring part.' BEHIND Transparent Portrait — harmonized with Stops 0, 2, 3 */}
+          {/* Stop 1 (Landscape/Desktop Only): Cap-Locked 'The / non- [cap] boring part.' BEHIND Transparent Portrait */}
           <div
             aria-hidden={activeStop !== 1}
             aria-label={`${displayContent.workEyebrow} ${displayContent.workHeadlineLeft}${displayContent.workHeadlineRight}`}
-            className={`hidden lg:block absolute left-[55%] top-[calc(17.5%+9px)] -translate-x-1/2 -translate-y-1/2 select-none text-[clamp(48px,min(5.4vw,9vh),84px)] transition-[opacity,transform] duration-400 ease-out ${
+            className={`${isVerticalViewport ? 'hidden' : 'block'} absolute left-[55%] top-[calc(17.5%+9px)] -translate-x-1/2 -translate-y-1/2 select-none text-[clamp(44px,min(5.4vw,9vh),84px)] transition-[opacity,transform] duration-400 ease-out ${
               editMode && activeStop === 1
                 ? 'z-[35] pointer-events-auto opacity-100 scale-100'
                 : activeStop === 1
@@ -1254,11 +1351,17 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             </div>
           </div>
 
-          {/* Stop 2: Cap-Locked 'What backs / the brief' + Rotating Rounded Grey Star BEHIND Transparent Portrait (harmonized across phone, tablet, desktop) */}
+          {/* Stop 2: Cap-Locked 'What backs / the brief' + Rotating Rounded Grey Star BEHIND Transparent Portrait */}
           <div
             aria-hidden={activeStop !== 2}
             aria-label={`${displayContent.briefWord1} ${displayContent.briefWord2} ${displayContent.briefWord3} ${displayContent.briefWord4}`}
-            className={`absolute left-[54%] lg:left-[55%] top-[14%] sm:top-[14%] lg:top-[calc(15.5%+8px)] -translate-x-1/2 -translate-y-1/2 select-none text-[clamp(34px,10vw,44px)] sm:text-[clamp(52px,6.8vw,68px)] lg:text-[clamp(56px,min(6.4vw,10.2vh),96px)] transition-[opacity,transform] duration-500 ease-out ${
+            className={`absolute -translate-x-1/2 -translate-y-1/2 select-none transition-[opacity,transform] duration-500 ease-out ${
+              isVerticalViewport
+                ? isPortraitTablet
+                  ? 'left-[54%] top-[13%] text-[clamp(48px,6.6vw,68px)]'
+                  : 'left-[54%] top-[14%] text-[clamp(34px,10vw,44px)]'
+                : 'left-[55%] top-[calc(15.5%+8px)] text-[clamp(52px,min(6.4vw,10.2vh),96px)]'
+            } ${
               editMode && activeStop === 2
                 ? 'z-[35] pointer-events-auto opacity-100 scale-100'
                 : activeStop === 2
@@ -1388,7 +1491,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
         {/* Stop 0 Cute Small Honeybee Flying Near Madhukar's Shoulder (tap 5 times to unlock homepage editing) */}
         <div
-          className={`absolute left-[9%] top-[33%] sm:left-[21%] sm:top-[28%] lg:left-[21%] lg:top-[30%] z-[28] transition-all duration-400 ease-out ${
+          className={`absolute z-[28] transition-all duration-400 ease-out ${
+            isVerticalViewport
+              ? isPortraitTablet
+                ? 'left-[10%] top-[30%]'
+                : 'left-[9%] top-[33%]'
+              : 'left-[21%] top-[30%]'
+          } ${
             activeStop === 0 && !isModalOpen
               ? 'opacity-100 scale-100 pointer-events-auto'
               : 'opacity-0 scale-75 pointer-events-none pause-subtree-anims'
@@ -1488,7 +1597,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
 
         {/* Stop 0 Small Bright Yellow Rotating Star + Rotating "Remember to Scroll" Text Ring */}
         <div
-          className={`absolute top-[18.5%] right-[1%] sm:top-[15%] sm:right-[2%] lg:top-[18%] lg:right-[3%] z-[32] transition-all duration-400 ease-out ${
+          className={`absolute z-[32] transition-all duration-400 ease-out ${
+            isVerticalViewport
+              ? isPortraitTablet
+                ? 'top-[16.5%] right-[2.5%]'
+                : 'top-[18.5%] right-[1%]'
+              : 'top-[5%] right-[-2%] xl:top-[18%] xl:right-[3%]'
+          } ${
             activeStop === 0 && !isModalOpen
               ? 'opacity-100 scale-100 pointer-events-auto'
               : 'opacity-0 scale-75 pointer-events-none pause-subtree-anims'
@@ -1499,7 +1614,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             data-no-hue-hover
             onClick={() => onJumpToStop(1)}
             aria-label="Remember to scroll — jump to next section"
-            className="scroll-stamp-float group relative w-[78px] h-[78px] sm:w-[90px] sm:h-[90px] lg:w-[96px] lg:h-[96px] flex items-center justify-center cursor-pointer focus:outline-none bg-transparent"
+            className={`scroll-stamp-float group relative flex items-center justify-center cursor-pointer focus:outline-none bg-transparent touch-manipulation ${
+              isVerticalViewport
+                ? isPortraitTablet
+                  ? 'w-[92px] h-[92px]'
+                  : 'w-[78px] h-[78px]'
+                : 'w-[96px] h-[96px]'
+            }`}
           >
             {/* Rotating Circular "REMEMBER TO SCROLL" Text Ring */}
             <svg
@@ -1556,10 +1677,10 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
       {/* Stop 2: Full-Banner Behind-the-Curtains Backpack Explosion */}
       <BehindTheCurtainsLayer visible={activeStop === 2} />
 
-      {/* GPU-Composited Editorial Stops — Clean bottom actions on phone (<640px), Right-side glassmorphic overlay on tablet (640-1023px), Behind transparent portrait on desktop (lg:z-[15] < z-20) */}
+      {/* GPU-Composited Editorial Stops — Centered glass bottom card on phones & portrait tablets, Behind transparent portrait on landscape tablets & desktop */}
       <div
         className={`absolute inset-0 pointer-events-none ${
-          editMode ? 'z-40 lg:z-[42]' : 'z-40 lg:z-[15]'
+          isVerticalViewport ? 'z-40' : editMode ? 'z-[42]' : 'z-[15]'
         }`}
       >
         {/* STOP 0: INTRO */}
@@ -1568,12 +1689,18 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             ref={(el) => {
               stopRefs.current[0] = el;
             }}
-            className="w-[min(372px,93vw)] sm:w-[min(450px,60vw)] lg:w-[min(450px,38vw)] min-h-[192px] sm:min-h-0 flex flex-col justify-center sm:block bg-white/22 lg:bg-transparent backdrop-blur-md backdrop-saturate-150 lg:backdrop-blur-none lg:backdrop-saturate-100 px-4 py-6 sm:p-6 lg:p-0 rounded-2xl sm:rounded-3xl lg:rounded-none border border-white/55 lg:border-0 shadow-[0_14px_36px_rgba(17,17,17,0.10),inset_0_1px_0_rgba(255,255,255,0.7)] lg:shadow-none will-change-[transform,opacity] origin-center [contain:layout_style]"
+            className={`will-change-[transform,opacity] origin-center [contain:layout_style] ${
+              isVerticalViewport
+                ? isPortraitTablet
+                  ? 'w-[min(560px,82vw)] flex flex-col justify-center bg-white/28 backdrop-blur-md backdrop-saturate-150 px-7 py-6 rounded-3xl border border-white/60 shadow-[0_18px_42px_rgba(17,17,17,0.11),inset_0_1px_0_rgba(255,255,255,0.75)]'
+                  : 'w-[min(372px,93vw)] min-h-[192px] flex flex-col justify-center bg-white/22 backdrop-blur-md backdrop-saturate-150 px-4 py-6 rounded-2xl border border-white/55 shadow-[0_14px_36px_rgba(17,17,17,0.10),inset_0_1px_0_rgba(255,255,255,0.7)]'
+                : 'w-[min(450px,38vw)] block bg-transparent p-0 rounded-none border-0 shadow-none'
+            }`}
           >
-            {/* Tablet & Desktop Heading Lockup (Phone renders heading consistently on top near portrait) */}
-            <div className="hidden sm:block lg:-ml-[clamp(56px,7vw,108px)] mb-1 lg:mb-2">
-              <div className="mb-[-9px] lg:mb-[-15px] lg:-ml-2">
-                <span className="font-hand text-[clamp(35px,5vw,46px)] lg:text-[clamp(46px,min(5vw,7.8vh),74px)] font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg]">
+            {/* Landscape/Desktop Heading Lockup (Vertical layout renders heading consistently on top near portrait) */}
+            <div className={isVerticalViewport ? 'hidden' : 'block -ml-[clamp(56px,7vw,108px)] mb-2'}>
+              <div className="mb-[-15px] -ml-2">
+                <span className="font-hand text-[clamp(42px,min(5vw,7.8vh),74px)] font-semibold text-[#FFA800] leading-[0.82] inline-block -rotate-[7deg]">
                   <HomeEditable
                     value={displayContent.introEyebrow}
                     maxLength={HOMEPAGE_FIELD_LIMITS.introEyebrow.max}
@@ -1582,10 +1709,16 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   />
                 </span>
               </div>
-              <NameMorph active={!isPhoneViewport && activeStop === 0 && !isModalOpen} />
+              <NameMorph active={!isVerticalViewport && activeStop === 0 && !isModalOpen} />
             </div>
 
-            <h1 className="hidden sm:block text-[clamp(24px,3.2vw,30px)] lg:text-[clamp(29px,min(3.2vw,5vh),48px)] font-semibold tracking-[-0.03em] leading-[1.1] text-[#8f949e] lg:text-[#c7c9ce] mt-1 lg:mt-2 mb-2 lg:mb-4">
+            <h1
+              className={
+                isVerticalViewport
+                  ? 'hidden'
+                  : 'block text-[clamp(26px,min(3.2vw,5vh),48px)] font-semibold tracking-[-0.03em] leading-[1.1] text-[#c7c9ce] mt-2 mb-4'
+              }
+            >
               <HomeEditable
                 value={displayContent.introRole}
                 maxLength={HOMEPAGE_FIELD_LIMITS.introRole.max}
@@ -1594,8 +1727,16 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               />
             </h1>
 
-            {/* Description omitted on phones (<640px) for clean framing; shown on tablet/desktop */}
-            <p className="hidden sm:block text-[14.5px] lg:text-[17.5px] leading-[1.56] lg:leading-[1.6] text-[#4b5059] lg:text-[#8d929c] max-w-[35ch]">
+            {/* Description omitted on compact phones; shown cleanly on portrait tablets & desktop */}
+            <p
+              className={
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'block text-[15.5px] leading-[1.58] text-[#4b5059] text-center max-w-[44ch] mx-auto mb-5'
+                    : 'hidden'
+                  : 'block text-[16px] xl:text-[17.5px] leading-[1.6] text-[#8d929c] max-w-[35ch]'
+              }
+            >
               <HomeEditable
                 value={displayContent.introDescription}
                 maxLength={HOMEPAGE_FIELD_LIMITS.introDescription.max}
@@ -1605,8 +1746,20 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               />
             </p>
 
-            <div className="flex flex-wrap items-start justify-center sm:justify-start gap-x-5 sm:gap-x-6 lg:gap-x-7 gap-y-2.5 lg:gap-y-3 mt-0 sm:mt-4 lg:mt-6">
-              <div className="inline-flex flex-col items-center sm:items-start">
+            <div
+              className={`flex flex-wrap items-start gap-y-3 ${
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'justify-center gap-x-7 mt-0'
+                    : 'justify-center gap-x-5 mt-0'
+                  : 'justify-start gap-x-7 mt-6'
+              }`}
+            >
+              <div
+                className={`inline-flex flex-col ${
+                  isVerticalViewport ? 'items-center' : 'items-start'
+                }`}
+              >
                 <motion.button
                   type="button"
                   whileHover={editMode ? undefined : { y: -2 }}
@@ -1614,7 +1767,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   onClick={() => {
                     if (!editMode) onOpenAbout();
                   }}
-                  className="btn-hue-dark inline-flex items-center gap-1.5 text-[14.5px] sm:text-[13px] lg:text-[14px] font-semibold px-5 py-3 sm:py-2.5 lg:px-6 lg:py-3 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
+                  className={`btn-hue-dark inline-flex items-center gap-1.5 font-semibold rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap touch-manipulation ${
+                    isVerticalViewport
+                      ? isPortraitTablet
+                        ? 'text-[15px] px-7 py-3.5'
+                        : 'text-[14.5px] px-5 py-3'
+                      : 'text-[14px] px-6 py-3'
+                  }`}
                 >
                   <HomeEditable
                     value={displayContent.introCtaPrimary}
@@ -1623,7 +1782,11 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                     onChange={(v) => updateField('introCtaPrimary', v)}
                   />
                 </motion.button>
-                <div className="font-hand text-[18px] sm:text-[19px] lg:text-[21px] font-bold text-[#111111] inline-flex items-center gap-1 mt-1.5 sm:mt-1 lg:mt-1.5 ml-1 -rotate-2">
+                <div
+                  className={`font-hand font-bold text-[#111111] inline-flex items-center gap-1 mt-1.5 ml-1 -rotate-2 ${
+                    isVerticalViewport ? 'text-[18px]' : 'text-[21px]'
+                  }`}
+                >
                   <svg width="20" height="18" viewBox="0 0 24 22" fill="none" aria-hidden="true">
                     <path
                       d="M4 18 C4 10, 10 6, 17 5"
@@ -1656,7 +1819,13 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   if (!editMode) onJumpToStop(1);
                 }}
                 title="Scroll down to see work"
-                className="inline-flex items-center gap-1.5 font-hand text-[20px] lg:text-[22px] font-bold text-[#5f646d] hover:text-[#111111] px-2.5 py-1.5 sm:py-1 rounded-full transition-colors cursor-pointer mt-1 sm:mt-0.5 lg:mt-1"
+                className={`inline-flex items-center gap-1.5 font-hand font-bold text-[#5f646d] hover:text-[#111111] px-2.5 py-1.5 rounded-full transition-colors cursor-pointer touch-manipulation ${
+                  isVerticalViewport
+                    ? isPortraitTablet
+                      ? 'text-[22px] mt-1.5'
+                      : 'text-[20px] mt-1'
+                    : 'text-[22px] mt-1'
+                }`}
               >
                 <svg
                   width="22"
@@ -1691,44 +1860,38 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
           </section>
         </div>
 
-        {/* STOP 1: WORK MARQUEE (Phone: marquee below portrait; Tablet: unified heading + marquee in right-side glass overlay; Desktop: marquee below cap-locked heading) */}
+        {/* STOP 1: WORK MARQUEE (Vertical: centered glass marquee below portrait; Landscape/Desktop: marquee below cap-locked heading) */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
           <section
             ref={(el) => {
               stopRefs.current[1] = el;
             }}
-            className="w-[min(372px,93vw)] sm:w-[min(450px,60vw)] lg:w-[min(440px,37vw)] bg-white/22 lg:bg-transparent backdrop-blur-md backdrop-saturate-150 lg:backdrop-blur-none lg:backdrop-saturate-100 px-3 py-3 sm:p-6 lg:p-0 rounded-2xl sm:rounded-3xl lg:rounded-none border border-white/55 lg:border-0 shadow-[0_14px_36px_rgba(17,17,17,0.09),inset_0_1px_0_rgba(255,255,255,0.7)] lg:shadow-none will-change-[transform,opacity] origin-center [contain:layout_style]"
+            className={`will-change-[transform,opacity] origin-center [contain:layout_style] ${
+              isVerticalViewport
+                ? isPortraitTablet
+                  ? 'w-[min(560px,82vw)] bg-white/28 backdrop-blur-md backdrop-saturate-150 px-5 py-5 rounded-3xl border border-white/60 shadow-[0_18px_42px_rgba(17,17,17,0.10),inset_0_1px_0_rgba(255,255,255,0.75)]'
+                  : 'w-[min(372px,93vw)] bg-white/22 backdrop-blur-md backdrop-saturate-150 px-3 py-3 rounded-2xl border border-white/55 shadow-[0_14px_36px_rgba(17,17,17,0.09),inset_0_1px_0_rgba(255,255,255,0.7)]'
+                : 'w-[min(440px,37vw)] bg-transparent p-0 rounded-none border-0 shadow-none'
+            }`}
           >
-            {/* Tablet-Only Card Heading so Stop 1 matches Stop 0 & Stop 3 inside the right glass overlay */}
-            <div className="hidden sm:block lg:hidden mb-3.5">
-              <div className="inline-flex flex-col items-start">
-                <span className="font-hand text-[clamp(32px,4.6vw,42px)] font-semibold text-[#FFA800] leading-[0.76] inline-block -rotate-[10deg] mb-[-6px] ml-0.5">
-                  <HomeEditable
-                    value={displayContent.workEyebrow}
-                    maxLength={HOMEPAGE_FIELD_LIMITS.workEyebrow.max}
-                    editMode={editMode}
-                    onChange={(v) => updateField('workEyebrow', v)}
-                  />
-                </span>
-                <h2 className="text-[clamp(38px,5.6vw,52px)] font-extrabold tracking-[-0.048em] leading-[0.94] text-[#0a0a0a] whitespace-nowrap">
-                  <HomeEditable
-                    value={displayContent.workHeadline}
-                    maxLength={HOMEPAGE_FIELD_LIMITS.workHeadline.max}
-                    editMode={editMode}
-                    onChange={(v) => updateField('workHeadline', v)}
-                  />
-                </h2>
-              </div>
-            </div>
-
             <div
-              className="work-marquee-wrap work-marquee-mask relative h-[168px] sm:h-[224px] lg:h-[min(388px,44vh)] overflow-hidden mb-2.5 sm:mb-3 lg:mb-4"
+              className={`work-marquee-wrap work-marquee-mask relative overflow-hidden ${
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'h-[min(252px,23vh)] mb-4'
+                    : 'h-[168px] mb-2.5'
+                  : 'h-[min(388px,44vh)] mb-4'
+              }`}
               aria-label="Client projects"
             >
               <div
-                className={`work-marquee-track flex flex-col gap-2 sm:gap-2.5 lg:gap-3 ${
-                  activeStop !== 1 || isModalOpen ? 'pause-subtree-anims' : ''
-                }`}
+                className={`work-marquee-track flex flex-col ${
+                  isVerticalViewport
+                    ? isPortraitTablet
+                      ? 'gap-2.5'
+                      : 'gap-2'
+                    : 'gap-3'
+                } ${activeStop !== 1 || isModalOpen ? 'pause-subtree-anims' : ''}`}
               >
                 {marqueeBrands.map(({ brand, slide, idx }, listIdx) => (
                   <button
@@ -1736,9 +1899,23 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                     type="button"
                     data-no-hue-hover
                     onClick={() => onOpenCaseStudy(brand.id)}
-                    className="group w-full border border-white/55 lg:border-[#111111]/[0.08] bg-white/40 lg:bg-white backdrop-blur-xs lg:backdrop-blur-none rounded-xl p-2 sm:p-2 pr-3 sm:pr-3 grid grid-cols-[96px_1fr_auto] sm:grid-cols-[100px_1fr_auto] lg:grid-cols-[110px_1fr_auto] items-center gap-3 lg:gap-3.5 cursor-pointer text-left transition-all duration-200 hover:translate-x-1 hover:border-[#4A0E78] hover:shadow-[0_8px_20px_rgba(74,14,120,0.08)]"
+                    className={`group w-full rounded-xl items-center cursor-pointer text-left transition-all duration-200 hover:translate-x-1 hover:border-[#4A0E78] hover:shadow-[0_8px_20px_rgba(74,14,120,0.08)] touch-manipulation grid ${
+                      isVerticalViewport
+                        ? isPortraitTablet
+                          ? 'border border-white/60 bg-white/46 backdrop-blur-xs p-2.5 pr-4 grid-cols-[118px_1fr_auto] gap-3.5'
+                          : 'border border-white/55 bg-white/40 backdrop-blur-xs p-2 pr-3 grid-cols-[96px_1fr_auto] gap-3'
+                        : 'border border-[#111111]/[0.08] bg-white p-2 pr-3 grid-cols-[110px_1fr_auto] gap-3.5'
+                    }`}
                   >
-                    <div className="w-[96px] h-[56px] sm:w-[100px] sm:h-[58px] lg:w-[110px] lg:h-[64px] rounded-lg overflow-hidden bg-[#f5f5f7] shrink-0">
+                    <div
+                      className={`rounded-lg overflow-hidden bg-[#f5f5f7] shrink-0 ${
+                        isVerticalViewport
+                          ? isPortraitTablet
+                            ? 'w-[118px] h-[68px]'
+                            : 'w-[96px] h-[56px]'
+                          : 'w-[110px] h-[64px]'
+                      }`}
+                    >
                       <SlideVisual
                         brandName={brand.name}
                         category={brand.industry}
@@ -1751,10 +1928,26 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                       />
                     </div>
                     <div className="min-w-0 flex flex-col gap-0.5">
-                      <span className="text-[15.5px] sm:text-[15.5px] lg:text-[16.5px] font-bold tracking-tight text-[#111111] group-hover:text-[#4A0E78] truncate transition-colors">
+                      <span
+                        className={`font-bold tracking-tight text-[#111111] group-hover:text-[#4A0E78] truncate transition-colors ${
+                          isVerticalViewport
+                            ? isPortraitTablet
+                              ? 'text-[17px]'
+                              : 'text-[15.5px]'
+                            : 'text-[16.5px]'
+                        }`}
+                      >
                         {brand.name}
                       </span>
-                      <span className="text-[12px] sm:text-[11.5px] lg:text-[12.5px] font-medium text-[#5f646d] truncate">
+                      <span
+                        className={`font-medium text-[#5f646d] truncate ${
+                          isVerticalViewport
+                            ? isPortraitTablet
+                              ? 'text-[13px]'
+                              : 'text-[12px]'
+                            : 'text-[12.5px]'
+                        }`}
+                      >
                         {brand.industry}
                       </span>
                     </div>
@@ -1769,7 +1962,11 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               </div>
             </div>
 
-            <div className="mt-1 lg:mt-2 flex justify-center sm:justify-start">
+            <div
+              className={`flex ${
+                isVerticalViewport ? 'mt-1 justify-center' : 'mt-2 justify-start'
+              }`}
+            >
               <motion.button
                 type="button"
                 whileHover={editMode ? undefined : { y: -2 }}
@@ -1777,7 +1974,9 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                 onClick={() => {
                   if (!editMode) onOpenAllWork();
                 }}
-                className="btn-hue-dark group inline-flex items-center gap-2 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] px-6 py-2.5 sm:py-2.5 lg:px-7 lg:py-3 text-[14px] font-semibold cursor-pointer whitespace-nowrap"
+                className={`btn-hue-dark group inline-flex items-center gap-2 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] font-semibold cursor-pointer whitespace-nowrap touch-manipulation ${
+                  isPortraitTablet ? 'px-8 py-3.5 text-[15px]' : 'px-7 py-2.5 text-[14px]'
+                }`}
               >
                 <span className="relative z-10">
                   <HomeEditable
@@ -1810,12 +2009,18 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             ref={(el) => {
               stopRefs.current[3] = el;
             }}
-            className="w-[min(372px,93vw)] sm:w-[min(450px,60vw)] lg:w-[min(450px,38vw)] min-h-[236px] sm:min-h-0 flex flex-col justify-center sm:block bg-white/22 lg:bg-transparent backdrop-blur-md backdrop-saturate-150 lg:backdrop-blur-none lg:backdrop-saturate-100 px-4 py-6 sm:p-6 lg:p-0 rounded-2xl sm:rounded-3xl lg:rounded-none border border-white/55 lg:border-0 shadow-[0_14px_36px_rgba(17,17,17,0.10),inset_0_1px_0_rgba(255,255,255,0.7)] lg:shadow-none will-change-[transform,opacity] origin-center [contain:layout_style]"
+            className={`will-change-[transform,opacity] origin-center [contain:layout_style] ${
+              isVerticalViewport
+                ? isPortraitTablet
+                  ? 'w-[min(560px,82vw)] flex flex-col justify-center bg-white/28 backdrop-blur-md backdrop-saturate-150 px-7 py-6 rounded-3xl border border-white/60 shadow-[0_18px_42px_rgba(17,17,17,0.11),inset_0_1px_0_rgba(255,255,255,0.75)]'
+                  : 'w-[min(372px,93vw)] min-h-[236px] flex flex-col justify-center bg-white/22 backdrop-blur-md backdrop-saturate-150 px-4 py-6 rounded-2xl border border-white/55 shadow-[0_14px_36px_rgba(17,17,17,0.10),inset_0_1px_0_rgba(255,255,255,0.7)]'
+                : 'w-[min(450px,38vw)] block bg-transparent p-0 rounded-none border-0 shadow-none'
+            }`}
           >
-            {/* Tablet & Desktop Heading Lockup (Phone renders heading consistently on top near portrait) */}
-            <div className="hidden sm:block lg:-ml-[clamp(36px,4.5vw,68px)] mb-3.5 lg:mb-6">
-              <div className="mb-[-8px] lg:mb-[-17px]">
-                <span className="font-hand text-[clamp(35px,5vw,46px)] lg:text-[clamp(52px,min(5.8vw,9vh),86px)] font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg]">
+            {/* Landscape/Desktop Heading Lockup (Vertical layout renders heading consistently on top near portrait) */}
+            <div className={isVerticalViewport ? 'hidden' : 'block -ml-[clamp(36px,4.5vw,68px)] mb-6'}>
+              <div className="mb-[-17px]">
+                <span className="font-hand text-[clamp(48px,min(5.8vw,9vh),86px)] font-semibold text-[#FFA800] leading-[0.84] inline-block -rotate-[4deg]">
                   <HomeEditable
                     value={displayContent.contactEyebrow}
                     maxLength={HOMEPAGE_FIELD_LIMITS.contactEyebrow.max}
@@ -1824,7 +2029,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   />
                 </span>
               </div>
-              <h2 className="text-[clamp(46px,6.4vw,60px)] lg:text-[clamp(70px,min(7.8vw,12.2vh),118px)] font-extrabold tracking-[-0.048em] leading-[0.91] text-[#0a0a0a] whitespace-nowrap">
+              <h2 className="text-[clamp(62px,min(7.8vw,12.2vh),118px)] font-extrabold tracking-[-0.048em] leading-[0.91] text-[#0a0a0a] whitespace-nowrap">
                 <HomeEditable
                   value={displayContent.contactHeadline}
                   maxLength={HOMEPAGE_FIELD_LIMITS.contactHeadline.max}
@@ -1834,8 +2039,14 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               </h2>
             </div>
 
-            {/* Short one-liner on phones, full playful copy on tablets/desktop */}
-            <p className="sm:hidden text-[15px] leading-[1.45] text-[#6d727c] text-center">
+            {/* Short one-liner on compact phones; full playful copy on portrait tablets & desktop */}
+            <p
+              className={
+                isVerticalViewport && !isPortraitTablet
+                  ? 'block text-[15px] leading-[1.45] text-[#6d727c] text-center'
+                  : 'hidden'
+              }
+            >
               <HomeEditable
                 value={displayContent.contactPhoneTagline}
                 maxLength={HOMEPAGE_FIELD_LIMITS.contactPhoneTagline.max}
@@ -1844,7 +2055,15 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                 onChange={(v) => updateField('contactPhoneTagline', v)}
               />
             </p>
-            <p className="hidden sm:block text-[14.5px] lg:text-[17.5px] leading-[1.58] lg:leading-[1.6] text-[#4b5059] lg:text-[#8d929c] max-w-[36ch]">
+            <p
+              className={
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'block text-[15.5px] leading-[1.58] text-[#4b5059] text-center max-w-[44ch] mx-auto'
+                    : 'hidden'
+                  : 'block text-[16px] xl:text-[17.5px] leading-[1.6] text-[#8d929c] max-w-[36ch]'
+              }
+            >
               <HomeEditable
                 value={displayContent.contactDescription}
                 maxLength={HOMEPAGE_FIELD_LIMITS.contactDescription.max}
@@ -1854,8 +2073,20 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
               />
             </p>
 
-            <div className="flex flex-col items-center sm:items-start gap-2.5 lg:gap-3 mt-3.5 sm:mt-4 lg:mt-6">
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 lg:gap-3">
+            <div
+              className={`flex flex-col gap-3 ${
+                isVerticalViewport
+                  ? isPortraitTablet
+                    ? 'items-center mt-5'
+                    : 'items-center mt-3.5'
+                  : 'items-start mt-6'
+              }`}
+            >
+              <div
+                className={`flex flex-wrap items-center gap-3 ${
+                  isVerticalViewport ? 'justify-center' : 'justify-start'
+                }`}
+              >
                 <motion.button
                   type="button"
                   whileHover={editMode ? undefined : { y: -2 }}
@@ -1863,7 +2094,9 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   onClick={() => {
                     if (!editMode) onOpenContact();
                   }}
-                  className="btn-hue-dark inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4.5 sm:px-5 py-2.5 rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
+                  className={`btn-hue-dark inline-flex items-center gap-1.5 font-semibold rounded-full bg-[#111111] text-white border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap touch-manipulation ${
+                    isPortraitTablet ? 'text-[14.5px] px-6 py-3' : 'text-[13.5px] px-4.5 py-2.5'
+                  }`}
                 >
                   <HomeEditable
                     value={displayContent.contactCtaPrimary}
@@ -1878,7 +2111,9 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                   whileHover={editMode ? undefined : { y: -1 }}
                   whileTap={editMode ? undefined : { scale: 0.97 }}
                   onClick={handleCopyEmail}
-                  className="btn-hue-outline inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4 py-2.5 rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
+                  className={`btn-hue-outline inline-flex items-center gap-1.5 font-semibold rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap touch-manipulation ${
+                    isPortraitTablet ? 'text-[14.5px] px-5 py-3' : 'text-[13.5px] px-4 py-2.5'
+                  }`}
                 >
                   {copiedEmail && !editMode ? (
                     <>
@@ -1904,7 +2139,9 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
                 onClick={() => {
                   if (!editMode) onJumpToStop(0);
                 }}
-                className="btn-hue-outline inline-flex items-center gap-1.5 text-[13.5px] sm:text-[13px] font-semibold px-4 py-2.5 rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap"
+                className={`btn-hue-outline inline-flex items-center gap-1.5 font-semibold rounded-full bg-white text-[#111111] border-[1.5px] border-[#111111] cursor-pointer whitespace-nowrap touch-manipulation ${
+                  isPortraitTablet ? 'text-[14.5px] px-5 py-3' : 'text-[13.5px] px-4 py-2.5'
+                }`}
               >
                 <HomeEditable
                   value={displayContent.contactCtaBack}

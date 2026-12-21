@@ -5,6 +5,7 @@ import { BrandItem, MediaSlide, ProjectItem } from '../types/portfolio';
 import { HoverCarouselTile } from './SlideVisual';
 import { IridescentLiquidField } from './IridescentLiquidField';
 import { createDiscreteWheelController, normalizeWheelDelta } from '../utils/discreteWheel';
+import { isPortraitTabletViewport, isVerticalLayoutViewport } from '../utils/viewport';
 
 interface WorkExplorerProps {
   open: boolean;
@@ -295,7 +296,14 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
   const [stage, setStage] = useState<0 | 1 | 2>(0);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+    typeof window !== 'undefined'
+      ? !isVerticalLayoutViewport(window.innerWidth, window.innerHeight)
+      : true
+  );
+  const [isPortraitTablet, setIsPortraitTablet] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? isPortraitTabletViewport(window.innerWidth, window.innerHeight)
+      : false
   );
   const [soundMuted, setSoundMuted] = useState<boolean>(() => {
     try {
@@ -529,13 +537,22 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
     [ensureAudioContext, onShowcaseScrolled]
   );
 
-  // Track responsive breakpoint for full-width desktop accordion vs mobile swipe gallery
+  // Track orientation-aware layout mode: vertical blade stack on phones & portrait tablets,
+  // full-width horizontal accordion on landscape tablets & desktop.
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 900px)');
-    const sync = () => setIsDesktop(mq.matches);
+    const sync = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setIsDesktop(!isVerticalLayoutViewport(vw, vh));
+      setIsPortraitTablet(isPortraitTabletViewport(vw, vh));
+    };
     sync();
-    mq.addEventListener?.('change', sync);
-    return () => mq.removeEventListener?.('change', sync);
+    window.addEventListener('resize', sync, { passive: true });
+    window.addEventListener('orientationchange', sync, { passive: true });
+    return () => {
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
+    };
   }, []);
 
   // Reset cleanly to Stage 0 whenever Work view opens & warm up AudioContext from the Work click gesture
@@ -599,7 +616,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
       }
 
       // 5. Stage 1 sideways blade strength (1 at prog=1, 0 at prog=0 or prog=2)
-      const desktopMode = window.innerWidth >= 900;
+      const desktopMode = !isVerticalLayoutViewport(window.innerWidth, window.innerHeight);
       const enterProgress = clamp01(prog);
       const unfoldProgress = clamp01(prog - 1);
       const sidewaysInfluence = enterProgress * (1 - easeInOutCubic(unfoldProgress));
@@ -748,8 +765,8 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
 
     // Discrete stage-locked wheel listener: one clean scroll -> Stage 1, next scroll -> Stage 2!
     const onWheel = (e: WheelEvent) => {
-      // On mobile/tablet (<900px) in Stage 2, allow natural vertical scrolling of the vertical card feed
-      if (p.targetStage === 2 && window.innerWidth < 900) {
+      // On phones & portrait tablets in Stage 2, allow natural vertical scrolling of the vertical card feed
+      if (p.targetStage === 2 && isVerticalLayoutViewport(window.innerWidth, window.innerHeight)) {
         const scroller = mobileScrollRef.current;
         const atTop = !scroller || scroller.scrollTop <= 2;
         if (!(atTop && e.deltaY < 0)) {
@@ -782,7 +799,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
     const onNudgeScroll = () => {
       if (p.targetStage < 2) {
         goToStage((p.targetStage + 1) as 0 | 1 | 2);
-      } else if (window.innerWidth >= 900) {
+      } else if (!isVerticalLayoutViewport(window.innerWidth, window.innerHeight)) {
         setHoveredIdx((prev) => (prev === null ? 0 : (prev + 1) % items.length));
       } else if (mobileScrollRef.current) {
         mobileScrollRef.current.scrollBy({ top: 280, behavior: 'smooth' });
@@ -834,7 +851,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
     // Play musical piano note as cursor glides across each sideways key in Stage 1
     if (p.targetStage === 1 && p.currentP > 0.55) {
       if (overRow) {
-        const axisNorm = window.innerWidth >= 900 ? normX : normY;
+        const axisNorm = !isVerticalLayoutViewport(window.innerWidth, window.innerHeight) ? normX : normY;
         const keyIdx = Math.min(
           items.length - 1,
           Math.max(0, Math.floor(axisNorm * items.length))
@@ -870,7 +887,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
     const p = physRef.current;
-    if (p.targetStage !== 1 || window.innerWidth >= 900) return;
+    if (p.targetStage !== 1 || !isVerticalLayoutViewport(window.innerWidth, window.innerHeight)) return;
     const rowRect = bladeRowRef.current?.getBoundingClientRect();
     if (!rowRect || rowRect.height === 0) return;
 
@@ -898,16 +915,17 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
     const dx = Math.abs(e.changedTouches[0].clientX - p.touchStartX);
     const elapsed = performance.now() - p.touchStartTime;
 
-    // On mobile Stage 2, allow smooth vertical scrolling; only step back to Stage 1 on deliberate downward pull at scrollTop === 0
-    if (p.targetStage === 2 && window.innerWidth < 900) {
+    // On vertical Stage 2 (phones & portrait tablets), allow smooth vertical scrolling; only step back to Stage 1 on deliberate downward pull at scrollTop === 0
+    const isVert = isVerticalLayoutViewport(window.innerWidth, window.innerHeight);
+    if (p.targetStage === 2 && isVert) {
       if (p.mobileScrollStartTop <= 2 && dy < -72 && Math.abs(dy) > dx * 1.2) {
         goToStage(1);
       }
       return;
     }
 
-    // In Stage 1 on mobile, slower drags let visitors glide & play the vertical piano keys without unexpectedly unfolding
-    const isSlowPianoGlide = p.targetStage === 1 && window.innerWidth < 900 && elapsed > 420;
+    // In Stage 1 on vertical layout, slower drags let visitors glide & play the vertical piano keys without unexpectedly unfolding
+    const isSlowPianoGlide = p.targetStage === 1 && isVert && elapsed > 420;
     if (!isSlowPianoGlide && Math.abs(dy) > 48 && Math.abs(dy) > dx * 1.2) {
       if (dy > 0 && p.targetStage < 2) {
         goToStage((p.targetStage + 1) as 0 | 1 | 2);
@@ -1156,10 +1174,16 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
             style={isDesktop ? { transformStyle: 'preserve-3d' } : undefined}
             className={
               isDesktop
-                ? 'flex flex-row items-stretch h-[58vh] sm:h-[63vh] lg:h-[67vh] max-h-[630px] w-full gap-1.5 sm:gap-2 lg:gap-2.5'
+                ? 'flex flex-row items-stretch h-[58vh] lg:h-[60vh] xl:h-[56vh] 2xl:h-[46vh] max-h-[520px] xl:max-h-[490px] 2xl:max-h-[460px] w-full gap-1.5 sm:gap-2 lg:gap-2.5'
                 : isStage2
-                ? 'flex flex-col items-stretch w-full h-auto gap-3.5 pb-12'
-                : 'flex flex-col items-stretch w-full h-[72dvh] max-h-[640px] gap-2'
+                ? `flex flex-col items-stretch w-full h-auto pb-12 ${
+                    isPortraitTablet ? 'max-w-[780px] mx-auto gap-4.5' : 'gap-3.5'
+                  }`
+                : `flex flex-col items-stretch w-full ${
+                    isPortraitTablet
+                      ? 'max-w-[780px] mx-auto h-[74dvh] max-h-[960px] gap-2.5'
+                      : 'h-[72dvh] max-h-[640px] gap-2'
+                  }`
             }
           >
             {items.map((item) => {
@@ -1178,14 +1202,14 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
                 : isStage2
                 ? {
                     width: '100%',
-                    height: '250px',
+                    height: isPortraitTablet ? '320px' : '250px',
                     flexShrink: 0,
                   }
                 : {
                     flexGrow: 1,
                     flexShrink: 1,
                     flexBasis: '0%',
-                    minHeight: '24px',
+                    minHeight: isPortraitTablet ? '32px' : '24px',
                   };
 
               return (
@@ -1255,7 +1279,7 @@ export const WorkExplorer: React.FC<WorkExplorerProps> = ({
                           '--my': '50%',
                         } as React.CSSProperties
                       }
-                      className={`group relative w-full h-full rounded-[6px] sm:rounded-[8px] overflow-hidden text-left bg-[#121216] border transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FFAE00] cursor-pointer ${
+                      className={`group relative w-full h-full rounded-[6px] sm:rounded-[8px] overflow-hidden text-left bg-[#121216] border transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FFAE00] cursor-pointer touch-manipulation ${
                         isExpanded
                           ? 'border-white/30 shadow-[0_28px_60px_-22px_rgba(17,17,17,0.38)]'
                           : stage === 1

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, clearSheetsAccessToken, googleProvider } from './firebase';
+import { auth, googleProvider } from './firebase';
 import {
   BRANDS,
   DEFAULT_ORBIT_FRAMES,
@@ -39,6 +39,52 @@ import {
   saveBrandEditsToFirestore,
   savePortfolioEdits,
 } from './utils/portfolioEdits';
+
+interface NavHistoryState {
+  hueNav: true;
+  depth: number;
+  view: ActivePageView;
+  brandId: string | null;
+  frameIndex: number;
+}
+
+const VALID_BRAND_IDS = new Set(BRANDS.map((b) => b.id));
+
+function buildNavHash(view: ActivePageView, brandId: string | null): string {
+  if (view === 'work') return '#work';
+  if (view === 'about') return '#about';
+  if (view === 'contact') return '#contact';
+  if (view === 'case-study' && brandId) return `#case-study/${encodeURIComponent(brandId)}`;
+  return '#home';
+}
+
+function parseNavHash(hash: string): { view: ActivePageView; brandId: string | null } {
+  const clean = hash.replace(/^#/, '').trim();
+  if (clean === 'work') return { view: 'work', brandId: null };
+  if (clean === 'about') return { view: 'about', brandId: null };
+  if (clean === 'contact') return { view: 'contact', brandId: null };
+  if (clean.startsWith('case-study/')) {
+    const rawId = clean.slice('case-study/'.length);
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch {
+      decodedId = rawId;
+    }
+    if (decodedId && VALID_BRAND_IDS.has(decodedId)) {
+      return { view: 'case-study', brandId: decodedId };
+    }
+  }
+  return { view: 'stage', brandId: null };
+}
+
+function isEditableElement(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest('[contenteditable="true"], [role="textbox"]'));
+}
 
 export default function App() {
   // frameIndex steps in 45° increments across all 8 separate portrait images
@@ -106,7 +152,6 @@ export default function App() {
       if (!active) return;
       setAuthUser(nextUser);
       if (!nextUser) {
-        clearSheetsAccessToken();
         setIsHomepageAdmin(false);
         setAdminChecking(false);
         return;
@@ -142,7 +187,6 @@ export default function App() {
   }, []);
 
   const handleSignOutGoogle = useCallback(async () => {
-    clearSheetsAccessToken();
     await signOut(auth);
   }, []);
 
@@ -188,6 +232,151 @@ export default function App() {
   const activeFrame = ((frameIndex % 8) + 8) % 8;
   const activeStop = activeFrame % 2 === 0 ? activeFrame / 2 : -1;
   const anyOverlayOpen = activeView !== 'stage';
+
+  // Mirror current view/history state in refs so popstate and Backspace stay rock-solid
+  const activeViewRef = useRef<ActivePageView>(activeView);
+  const selectedBrandIdRef = useRef<string | null>(selectedBrandId);
+  const frameIndexRef = useRef<number>(frameIndex);
+  const activeStopRef = useRef<number>(activeStop);
+  const historyDepthRef = useRef<number>(0);
+  const navStackRef = useRef<NavHistoryState[]>([
+    { hueNav: true, depth: 0, view: 'stage', brandId: null, frameIndex: 0 },
+  ]);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+    selectedBrandIdRef.current = selectedBrandId;
+    frameIndexRef.current = frameIndex;
+    activeStopRef.current = activeStop;
+  }, [activeView, selectedBrandId, frameIndex, activeStop]);
+
+  const applyNavSnapshot = useCallback((snapshot: NavHistoryState) => {
+    activeViewRef.current = snapshot.view;
+    selectedBrandIdRef.current = snapshot.brandId;
+    setActiveView(snapshot.view);
+    setSelectedBrandId(snapshot.brandId);
+    if (snapshot.view === 'stage') {
+      frameIndexRef.current = snapshot.frameIndex;
+      setFrameIndex(snapshot.frameIndex);
+    }
+    historyDepthRef.current = snapshot.depth;
+  }, []);
+
+  const pushNavState = useCallback((view: ActivePageView, brandId: string | null, nextFrameIndex?: number) => {
+    const resolvedFrame = view === 'stage' ? (nextFrameIndex ?? 0) : frameIndexRef.current;
+    const curView = activeViewRef.current;
+    const curBrand = selectedBrandIdRef.current;
+    if (curView === view && curBrand === brandId && (view !== 'stage' || frameIndexRef.current === resolvedFrame)) {
+      return;
+    }
+
+    const nextDepth = historyDepthRef.current + 1;
+    const snapshot: NavHistoryState = {
+      hueNav: true,
+      depth: nextDepth,
+      view,
+      brandId,
+      frameIndex: resolvedFrame,
+    };
+
+    try {
+      window.history.pushState(snapshot, '', buildNavHash(view, brandId));
+    } catch {
+      // Fallback safely if history.pushState is restricted
+    }
+    navStackRef.current = [...navStackRef.current.slice(0, historyDepthRef.current + 1), snapshot];
+    applyNavSnapshot(snapshot);
+  }, [applyNavSnapshot]);
+
+  // Seed initial hash history entry & listen to browser / phone Back & Forward
+  useEffect(() => {
+    const parsed = parseNavHash(window.location.hash);
+    if (parsed.view === 'stage') {
+      const root: NavHistoryState = {
+        hueNav: true,
+        depth: 0,
+        view: 'stage',
+        brandId: null,
+        frameIndex: 0,
+      };
+      try {
+        window.history.replaceState(root, '', '#home');
+      } catch {
+        // Ignore restricted history API
+      }
+      navStackRef.current = [root];
+      historyDepthRef.current = 0;
+    } else {
+      // Deep link opened directly: seed #home underneath so phone Back returns inside the site
+      const root: NavHistoryState = {
+        hueNav: true,
+        depth: 0,
+        view: 'stage',
+        brandId: null,
+        frameIndex: 0,
+      };
+      const stack: NavHistoryState[] = [root];
+      try {
+        window.history.replaceState(root, '', '#home');
+      } catch {
+        // Ignore restricted history API
+      }
+      if (parsed.view === 'case-study') {
+        const workEntry: NavHistoryState = {
+          hueNav: true,
+          depth: 1,
+          view: 'work',
+          brandId: null,
+          frameIndex: 0,
+        };
+        try {
+          window.history.pushState(workEntry, '', '#work');
+        } catch {
+          // Ignore
+        }
+        stack.push(workEntry);
+      }
+      const deepEntry: NavHistoryState = {
+        hueNav: true,
+        depth: stack.length,
+        view: parsed.view,
+        brandId: parsed.brandId,
+        frameIndex: 0,
+      };
+      try {
+        window.history.pushState(deepEntry, '', buildNavHash(parsed.view, parsed.brandId));
+      } catch {
+        // Ignore
+      }
+      stack.push(deepEntry);
+      navStackRef.current = stack;
+      applyNavSnapshot(deepEntry);
+    }
+
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as NavHistoryState | null;
+      if (state && state.hueNav) {
+        if (state.depth < navStackRef.current.length) {
+          navStackRef.current[state.depth] = state;
+        }
+        applyNavSnapshot(state);
+        return;
+      }
+      const fromHash = parseNavHash(window.location.hash);
+      const fallbackDepth = Math.max(0, historyDepthRef.current - 1);
+      const snapshot: NavHistoryState = {
+        hueNav: true,
+        depth: fallbackDepth,
+        view: fromHash.view,
+        brandId: fromHash.brandId,
+        frameIndex: fromHash.view === 'stage' ? 0 : frameIndexRef.current,
+      };
+      applyNavSnapshot(snapshot);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyNavSnapshot]);
 
   useEffect(() => {
     setHasScrolledShowcase(false);
@@ -415,28 +604,87 @@ export default function App() {
     };
   }, [anyOverlayOpen, homepageEditMode, stepToImage, triggerScrollStep]);
 
+  const goBackInApp = useCallback(() => {
+    if (activeViewRef.current !== 'stage') {
+      if (historyDepthRef.current > 0) {
+        window.history.back();
+        return;
+      }
+      // Fallback if history depth is 0 on a sub-page
+      if (activeViewRef.current === 'case-study') {
+        pushNavState('work', null);
+      } else {
+        pushNavState('stage', null, 0);
+      }
+      return;
+    }
+    if (activeStopRef.current > 0) {
+      triggerScrollStep(-1);
+    }
+  }, [pushNavState, triggerScrollStep]);
+
+  // Global Backspace navigation across all views & devices (skipped while typing in editable fields)
+  useEffect(() => {
+    const onGlobalBackspace = (e: KeyboardEvent) => {
+      if (e.key !== 'Backspace' || e.defaultPrevented) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (isEditableElement(targetEl)) return;
+
+      // Prevent browser from leaving the site on Backspace
+      e.preventDefault();
+
+      // Let open modals/menus/sheets consume Backspace first
+      const beforeBackEvent = new CustomEvent('hue:before-back', { cancelable: true });
+      const notCancelled = window.dispatchEvent(beforeBackEvent);
+      if (!notCancelled) return;
+
+      goBackInApp();
+    };
+    window.addEventListener('keydown', onGlobalBackspace);
+    return () => window.removeEventListener('keydown', onGlobalBackspace);
+  }, [goBackInApp]);
+
   const goHome = useCallback(() => {
-    setActiveView('stage');
-    setSelectedBrandId(null);
-    setFrameIndex(0);
-  }, []);
+    if (activeViewRef.current === 'stage') {
+      setFrameIndex(0);
+      return;
+    }
+    const prev = navStackRef.current[historyDepthRef.current - 1];
+    if (prev && prev.view === 'stage' && prev.frameIndex === 0 && historyDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    pushNavState('stage', null, 0);
+  }, [pushNavState]);
 
   const openAllWork = useCallback(() => {
-    setActiveView('work');
-  }, []);
+    pushNavState('work', null);
+  }, [pushNavState]);
 
-  const openCaseStudy = useCallback((brandId: string) => {
-    setSelectedBrandId(brandId);
-    setActiveView('case-study');
-  }, []);
+  const openCaseStudy = useCallback(
+    (brandId: string) => {
+      pushNavState('case-study', brandId);
+    },
+    [pushNavState]
+  );
+
+  const backToWork = useCallback(() => {
+    const prev = navStackRef.current[historyDepthRef.current - 1];
+    if (prev && prev.view === 'work' && historyDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    pushNavState('work', null);
+  }, [pushNavState]);
 
   const openAboutPage = useCallback(() => {
-    setActiveView('about');
-  }, []);
+    pushNavState('about', null);
+  }, [pushNavState]);
 
   const openContactPage = useCallback(() => {
-    setActiveView('contact');
-  }, []);
+    pushNavState('contact', null);
+  }, [pushNavState]);
 
   return (
     <ErrorBoundary>
@@ -496,11 +744,11 @@ export default function App() {
           brands={brands}
           projects={projects}
           rawProjectMedia={edits.projectMedia}
-          onBackToWork={() => setActiveView('work')}
+          onBackToWork={backToWork}
           onGoHome={goHome}
           onOpenAbout={openAboutPage}
           onOpenContact={openContactPage}
-          onSelectBrand={(brandId) => setSelectedBrandId(brandId)}
+          onSelectBrand={openCaseStudy}
           onShowcaseScrolled={() => setHasScrolledShowcase(true)}
           onUpdateProjectMedia={updateProjectMedia}
           onUpdateBrandHeader={updateBrandHeader}
@@ -531,14 +779,7 @@ export default function App() {
 
       {/* Interactive Contact Us Page */}
       {activeView === 'contact' && (
-        <ContactUsPage
-          onBackHome={goHome}
-          authUser={authUser}
-          isAdmin={isHomepageAdmin}
-          adminChecking={adminChecking}
-          onSignInGoogle={handleSignInGoogle}
-          onSignOutGoogle={handleSignOutGoogle}
-        />
+        <ContactUsPage onBackHome={goHome} />
       )}
 
       {/* Subtle slow-flying ambient honeybee across every view */}

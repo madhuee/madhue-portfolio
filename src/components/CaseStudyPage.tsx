@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { BRANDS } from '../data/portfolioData';
 import { BrandItem, ComparisonSlideData, ImageGroupItem, MediaSlide, ProjectItem, VideoGroupItem } from '../types/portfolio';
+import { isVerticalLayoutViewport } from '../utils/viewport';
 import { SlideVisual } from './SlideVisual';
 import { BrochureFlipSlide } from './BrochureFlipSlide';
 import { ExpandedVideoData, FullscreenVideoModal } from './FullscreenVideoModal';
@@ -896,179 +897,6 @@ const ImageGroupSlideView: React.FC<{
   );
 };
 
-/**
- * Phone-only single-image slide viewer:
- * - Default mode: fills the rounded card (object-cover) and glides continuously across the overflow axis.
- * - Single tap: toggles between fill+pan mode and standard fitted view (SlideVisual).
- * - Safe against swipes, pinch-to-zoom, and double-tap zoom (cancels single-tap toggle on second tap).
- */
-const MobilePanImageSlide: React.FC<{
-  brandName: string;
-  category: string;
-  slide: MediaSlide;
-  index: number;
-  swatches?: string[];
-  isActive: boolean;
-  isZoomed: boolean;
-}> = ({ brandName, category, slide, index, swatches, isActive, isZoomed }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [fitted, setFitted] = useState(false);
-  const [panAxis, setPanAxis] = useState<'x' | 'y' | 'none'>('none');
-  const naturalRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const pointerDownRef = useRef<{ x: number; y: number; active: boolean; pointers: number }>({
-    x: 0,
-    y: 0,
-    active: false,
-    pointers: 0,
-  });
-  const activePointersRef = useRef<Set<number>>(new Set());
-  const singleTapTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ at: number; x: number; y: number }>({ at: 0, x: 0, y: 0 });
-
-  const computePanAxis = useCallback(() => {
-    const el = containerRef.current;
-    const { w: natW, h: natH } = naturalRef.current;
-    if (!el || natW <= 0 || natH <= 0) return;
-    const boxW = el.clientWidth;
-    const boxH = el.clientHeight;
-    if (boxW <= 0 || boxH <= 0) return;
-    const imgRatio = natW / natH;
-    const boxRatio = boxW / boxH;
-    const rel = imgRatio / boxRatio;
-    if (rel > 1.05) {
-      setPanAxis('x');
-    } else if (rel < 0.95) {
-      setPanAxis('y');
-    } else {
-      setPanAxis('none');
-    }
-  }, []);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(computePanAxis);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [computePanAxis]);
-
-  // Reset back to fill & pan when leaving this slide
-  useEffect(() => {
-    if (!isActive) {
-      setFitted(false);
-      if (singleTapTimerRef.current) {
-        window.clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = null;
-      }
-    }
-  }, [isActive]);
-
-  useEffect(() => {
-    return () => {
-      if (singleTapTimerRef.current) {
-        window.clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.add(e.pointerId);
-    if (activePointersRef.current.size > 1) {
-      pointerDownRef.current.active = false;
-      if (singleTapTimerRef.current) {
-        window.clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = null;
-      }
-      return;
-    }
-    pointerDownRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      active: true,
-      pointers: activePointersRef.current.size,
-    };
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.delete(e.pointerId);
-    const down = pointerDownRef.current;
-    pointerDownRef.current.active = false;
-    if (!down.active || activePointersRef.current.size > 0 || isZoomed) return;
-    const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-    if (dist > 8) return;
-
-    const now = Date.now();
-    const last = lastTapRef.current;
-    if (now - last.at < 310 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 36) {
-      // Double-tap -> let deck wrapper zoom in; cancel pending single-tap fit toggle
-      lastTapRef.current = { at: 0, x: 0, y: 0 };
-      if (singleTapTimerRef.current) {
-        window.clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = null;
-      }
-      return;
-    }
-
-    lastTapRef.current = { at: now, x: e.clientX, y: e.clientY };
-    if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
-    singleTapTimerRef.current = window.setTimeout(() => {
-      singleTapTimerRef.current = null;
-      setFitted((prev) => !prev);
-    }, 260);
-  };
-
-  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.delete(e.pointerId);
-    pointerDownRef.current.active = false;
-  };
-
-  const panClass =
-    panAxis === 'x' ? 'mobile-pan-x' : panAxis === 'y' ? 'mobile-pan-y' : 'object-center';
-  const pauseClass = !isActive || isZoomed ? 'mobile-pan-paused' : '';
-
-  return (
-    <div
-      ref={containerRef}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      className="relative w-full h-full rounded-[16px] overflow-hidden border border-[#E5E3DD]/60 bg-white select-none"
-    >
-      {fitted ? (
-        <SlideVisual
-          brandName={brandName}
-          category={category}
-          slide={slide}
-          index={index}
-          fitMode={slide.fit ?? 'contain'}
-          adaptBackground
-          swatches={swatches}
-        />
-      ) : (
-        <img
-          src={slide.src}
-          alt={`${brandName} — ${slide.caption}`}
-          draggable={false}
-          referrerPolicy="no-referrer"
-          onLoad={(e) => {
-            naturalRef.current = {
-              w: e.currentTarget.naturalWidth,
-              h: e.currentTarget.naturalHeight,
-            };
-            computePanAxis();
-          }}
-          className={`w-full h-full object-cover block pointer-events-none select-none ${panClass} ${pauseClass}`}
-        />
-      )}
-
-      <span className="pointer-events-none absolute bottom-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-black/55 text-white/95 backdrop-blur-xs text-[10px] font-medium tracking-tight">
-        {fitted ? 'Tap to fill' : 'Tap to fit'}
-      </span>
-    </div>
-  );
-};
-
 /** Inline click-to-edit text field active only while 4-tap Edit Mode is unlocked */
 const CaseEditableText: React.FC<{
   value: string;
@@ -1701,16 +1529,23 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
     [brand.id, projects]
   );
 
-  // Mount ONLY the active viewport (desktop vs mobile) so hidden duplicate <video> elements never download or steal playback
+  // Mount ONLY the active layout system: vertical swipe-deck on phones & portrait tablets,
+  // desktop split view on landscape tablets & desktop.
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+    typeof window !== 'undefined'
+      ? !isVerticalLayoutViewport(window.innerWidth, window.innerHeight)
+      : true
   );
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 900px)');
-    const sync = () => setIsDesktopViewport(mq.matches);
+    const sync = () =>
+      setIsDesktopViewport(!isVerticalLayoutViewport(window.innerWidth, window.innerHeight));
     sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    window.addEventListener('resize', sync, { passive: true });
+    window.addEventListener('orientationchange', sync, { passive: true });
+    return () => {
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
+    };
   }, []);
 
   // Flattened visual carousel slides mapped to each deliverable tab
@@ -2323,9 +2158,28 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
         }
       }
     };
+    const onBeforeBack = (e: Event) => {
+      if (expandedVideo) {
+        e.preventDefault();
+        setExpandedVideo(null);
+      } else if (replaceTarget) {
+        e.preventDefault();
+        setReplaceTarget(null);
+      } else if (mobileMenuOpen) {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+      } else if (mobileSheetExpanded) {
+        e.preventDefault();
+        setMobileSheetExpanded(false);
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentSlide, expandedVideo, goToSlide, mobileMenuOpen, onBackToWork, replaceTarget]);
+    window.addEventListener('hue:before-back', onBeforeBack);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('hue:before-back', onBeforeBack);
+    };
+  }, [currentSlide, expandedVideo, goToSlide, mobileMenuOpen, mobileSheetExpanded, onBackToWork, replaceTarget]);
 
   // Desktop & tablet carousel pointer drag (handles horizontal slide scrub + vertical touch-scroll tuck/step)
   const dragStartXRef = useRef(0);
@@ -2616,7 +2470,7 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
   // Allow idle scroll reminder button to smoothly advance showcase on desktop & mobile
   useEffect(() => {
     const onNudgeScroll = () => {
-      if (window.innerWidth >= 900) {
+      if (!isVerticalLayoutViewport(window.innerWidth, window.innerHeight)) {
         if (!headerTuckedRef.current) {
           setHeaderTucked(true);
         } else {
@@ -2908,18 +2762,6 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
       body = <AudioSlideView brandName={brand.name} slide={slide} />;
     } else if (slide.kind === 'document') {
       body = <DocumentSlideView brandName={brand.name} slide={slide} />;
-    } else if (isMobile && Boolean(slide.src)) {
-      body = (
-        <MobilePanImageSlide
-          brandName={brand.name}
-          category={item.categoryLabel}
-          slide={slide}
-          index={item.globalIndex}
-          swatches={brand.swatches}
-          isActive={item.globalIndex === currentSlide && !expandedVideo}
-          isZoomed={mobileZoomScale > 1.05}
-        />
-      );
     } else {
       body = (
         <div className="w-full h-full flex items-center justify-center">
@@ -3585,7 +3427,7 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
               </div>
             )}
 
-            <main className="flex-1 min-h-0 w-full flex items-stretch gap-5 lg:gap-7 max-h-[680px]">
+            <main className="flex-1 min-h-0 w-full flex items-stretch gap-5 lg:gap-7 max-h-[680px] 2xl:max-h-[580px]">
               {/* LEFT COLUMN: THE ONLY BOXED ELEMENT (#FFAE00, 16px radius, 100% matched height) */}
               <aside className="w-[285px] lg:w-[340px] xl:w-[380px] shrink-0 h-full bg-[#FFAE00] text-[#111111] rounded-[16px] p-5 lg:p-6 flex flex-col min-h-0 relative">
                 {/* Draggable, Wheel-Scrollable Deliverable Pill Tabs (synced with right carousel) */}
@@ -4229,6 +4071,10 @@ export const CaseStudyPage: React.FC<CaseStudyPageProps> = ({
                       const tilt = mobileThrowDir > 0 ? -5 : 5;
                       transform = `translate3d(${throwX}%, 0, 0) rotate(${tilt}deg)`;
                       opacity = 0;
+                    } else if (mobileZoomRef.current.scale > 1.005) {
+                      const { scale, tx, ty } = mobileZoomRef.current;
+                      transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+                      opacity = 1;
                     } else {
                       transform = 'translate3d(0, 0, 0) rotate(0deg) scale(1)';
                       opacity = 1;
