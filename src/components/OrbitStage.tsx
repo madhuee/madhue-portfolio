@@ -38,6 +38,7 @@ interface OrbitStageProps {
   onEditModeChange: (active: boolean) => void;
   onJumpToStop: (stopIdx: number) => void;
   onStepToImage: (dir: number) => void;
+  onStepStop: (dir: number) => void;
   onOpenAllWork: () => void;
   onOpenCaseStudy: (brandId: string) => void;
   onOpenAbout: () => void;
@@ -331,7 +332,8 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   onSignOutGoogle,
   onEditModeChange,
   onJumpToStop,
-  onStepToImage,
+  onStepToImage: _onStepToImage,
+  onStepStop,
   onOpenAllWork,
   onOpenCaseStudy,
   onOpenAbout,
@@ -360,6 +362,7 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
   const dragOffsetRef = useRef(0);
   const draggingRef = useRef(false);
   const dragStartXRef = useRef(0);
+  const dragStartYRef = useRef(0);
   const rafIdRef = useRef(0);
   const lastTimeRef = useRef(0);
   const startLoopRef = useRef<() => void>(() => {});
@@ -907,30 +910,53 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
     startLoopRef.current();
   }, [frameIndex]);
 
-  // Drag-to-orbit on subject rig
+  // Drag/swipe-to-orbit on subject rig — snaps to editorial content stops (0, 2, 4, 6), skipping blank frames
   const onRigPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editMode) return;
     draggingRef.current = true;
     clearFlashRef.current?.();
     dragStartXRef.current = e.clientX;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartYRef.current = e.clientY;
+    dragOffsetRef.current = 0;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events
+    }
     startLoopRef.current();
   };
 
   const onRigPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
-    dragOffsetRef.current = -(e.clientX - dragStartXRef.current) * 0.45;
+    const rawDx = e.clientX - dragStartXRef.current;
+    const rawDy = e.clientY - dragStartYRef.current;
+    if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+      dragOffsetRef.current = -rawDx * 0.45;
+    } else {
+      dragOffsetRef.current = 0;
+    }
     startLoopRef.current();
   };
 
-  const onRigPointerUp = () => {
+  const onRigPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     draggingRef.current = false;
-    if (dragOffsetRef.current > 22) onStepToImage(1);
-    else if (dragOffsetRef.current < -22) onStepToImage(-1);
-    else {
-      dragOffsetRef.current = 0;
-      startLoopRef.current();
+    const rawDx = dragStartXRef.current - e.clientX;
+    const rawDy = dragStartYRef.current - e.clientY;
+    dragOffsetRef.current = 0;
+    if (Math.abs(rawDx) >= Math.abs(rawDy) && Math.abs(rawDx) > 42) {
+      onStepStop(rawDx > 0 ? 1 : -1);
+    } else if (Math.abs(rawDy) > Math.abs(rawDx) && Math.abs(rawDy) > 42) {
+      onStepStop(rawDy > 0 ? 1 : -1);
     }
+    startLoopRef.current();
+  };
+
+  const onRigPointerCancel = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    dragOffsetRef.current = 0;
+    startLoopRef.current();
   };
 
   // Precompute marquee brands for Stop 1 (strictly the 13 final clients)
@@ -1293,11 +1319,11 @@ export const OrbitStage: React.FC<OrbitStageProps> = ({
             onPointerDown={onRigPointerDown}
             onPointerMove={onRigPointerMove}
             onPointerUp={onRigPointerUp}
-            onPointerCancel={onRigPointerUp}
+            onPointerCancel={onRigPointerCancel}
             onPointerEnter={() => {
               if (activeStop === 1) triggerFlashBurstRef.current?.();
             }}
-            title="Scroll to orbit, or drag to peek"
+            title="Scroll or swipe to explore"
             className="absolute left-[18%] right-[28%] top-[16%] bottom-[12%] z-[25] pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
           />
 

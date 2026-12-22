@@ -573,21 +573,35 @@ export default function App() {
       }
     };
 
+    let singleTouchActive = false;
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        singleTouchActive = false;
+        return;
+      }
       const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('[data-edit-toolbar="true"]')) return;
+      if (targetEl?.closest('[data-edit-toolbar="true"]')) {
+        singleTouchActive = false;
+        return;
+      }
+      singleTouchActive = true;
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     };
 
     const onTouchEnd = (e: TouchEvent) => {
-      if (anyOverlayOpen || e.changedTouches.length !== 1) return;
+      if (!singleTouchActive || anyOverlayOpen || e.changedTouches.length !== 1) {
+        singleTouchActive = false;
+        return;
+      }
+      singleTouchActive = false;
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest('[data-edit-toolbar="true"]') || homepageEditMode) return;
       const dy = touchStartRef.current.y - e.changedTouches[0].clientY;
       const dx = touchStartRef.current.x - e.changedTouches[0].clientX;
       if (Math.abs(dy) > 42 && Math.abs(dy) > Math.abs(dx)) {
         triggerScrollStep(dy > 0 ? 1 : -1);
+      } else if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+        triggerScrollStep(dx > 0 ? 1 : -1);
       }
     };
 
@@ -720,6 +734,7 @@ export default function App() {
         onEditModeChange={setHomepageEditMode}
         onJumpToStop={jumpToStop}
         onStepToImage={stepToImage}
+        onStepStop={triggerScrollStep}
         onOpenAllWork={openAllWork}
         onOpenCaseStudy={openCaseStudy}
         onOpenAbout={openAboutPage}
